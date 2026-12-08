@@ -151,6 +151,8 @@ activemq-data/
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -221,3 +223,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Downloaded repositories and generated data
+/data/*
+!/data/.gitkeep
+
+# Generated vector indexes and graph exports
+/vector_indexes/
+/graph_artifacts/
+*.faiss
+*.graphml
