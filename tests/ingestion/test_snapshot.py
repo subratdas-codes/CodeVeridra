@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from src.ingestion import snapshot
+from src.schemas.evidence import SourceEvidence, evidence_id_for, validate_evidence
 from src.schemas.repository import (
     CommitRef,
     SourceFile,
@@ -446,12 +447,15 @@ def test_discovery_requires_verified_snapshot(checkout, tmp_path, issue):
 )
 def test_malformed_listing_aborts_even_after_valid_entry(data):
     revision = CommitRef(repo_id="demo", commit="1" * 40)
-    with pytest.raises(ValueError):
+    with pytest.raises(snapshot.SnapshotIntegrityError) as caught:
         snapshot._parse_listing(
             bytearray(tree_record(b"valid.py") + data),
             revision,
             snapshot.DiscoveryPolicy(),
         )
+    assert caught.value.reason_code == "malformed_tree_listing"
+    assert isinstance(caught.value, ValueError)
+    assert not isinstance(caught.value, snapshot.UnsupportedSourceError)
 
 
 def test_parser_preserves_or_skips_paths_without_normalizing():
@@ -510,14 +514,18 @@ def test_effective_byte_and_entry_limits(checkout, git):
     # This listing consists entirely of policy skips. They still consume budgets.
     one = len(tree_record(b"sample.txt"))
     assert discover(root, base, max_output_bytes=one, max_entries=1).skipped
-    with pytest.raises(ValueError, match="byte limit"):
+    with pytest.raises(snapshot.IngestionError, match="byte limit") as caught:
         discover(root, base, max_output_bytes=one - 1)
+    assert caught.value.reason_code == "discovery_byte_limit"
+    assert not isinstance(caught.value, snapshot.UnsupportedSourceError)
     (root / "more.txt").touch()
     git(root, "add", "--", "more.txt")
     git(root, "commit", "-m", "two entries")
     revision = CommitRef(repo_id=base.repo_id, commit=git(root, "rev-parse", "HEAD"))
-    with pytest.raises(ValueError, match="entry limit"):
+    with pytest.raises(snapshot.IngestionError, match="entry limit") as caught:
         discover(root, revision, max_entries=1)
+    assert caught.value.reason_code == "discovery_entry_limit"
+    assert not isinstance(caught.value, snapshot.UnsupportedSourceError)
 
 
 def test_reader_stops_at_first_excess_byte():
@@ -1089,7 +1097,8 @@ def ingest(root, rev, **settings):
     )
 
 
-def test_ingest_historical_guarded_files(pin_files, git):
+@pytest.fixture
+def guarded_history(pin_files, git):
     raw = b"def run():\r\n    if ready:\n        if approved:\r            send()"
     root, rev = pin_files({"z.py": b"", "README": b"ignored", "billing.py": raw})
     # Advance the checked-out branch from the pinned tree in the synthetic repo.
@@ -1101,6 +1110,11 @@ def test_ingest_historical_guarded_files(pin_files, git):
     git(root, "add", "--", "billing.py")
     (root / "billing.py").write_bytes(b"# dirty")
     (root / "extra.py").touch()
+    return root, rev, raw
+
+
+def test_ingest_historical_guarded_files(guarded_history):
+    root, rev, raw = guarded_history
     result = ingest(root, rev, max_source_bytes=len(raw), max_eligible_files=2)
     assert ingest(root, rev) == result
     assert result.revision == rev
@@ -1118,6 +1132,23 @@ def test_ingest_historical_guarded_files(pin_files, git):
     ) == ("    if ready:\n        if approved:\r            send()")
     with pytest.raises(TypeError):
         result.source_texts[span.file_id] = "changed"
+
+
+def test_historical_ingestion_validates_guarded_evidence(guarded_history, git):
+    root, rev, _ = guarded_history
+    result = ingest(root, rev)
+    location = SourceLocation(
+        file_id=rev.file_id_for("billing.py"), start_line=2, end_line=4
+    )
+    evidence = SourceEvidence(evidence_id=evidence_id_for(location), location=location)
+    maps = {"files": result.files, "source_texts": result.source_texts}
+    validate_evidence(evidence, result.revision, **maps)
+    assert read_source_span(evidence.location, result.revision, **maps) == (
+        "    if ready:\n        if approved:\r            send()"
+    )
+    later = CommitRef(repo_id=rev.repo_id, commit=git(root, "rev-parse", "HEAD"))
+    with pytest.raises(ValueError, match="different repository snapshot"):
+        validate_evidence(evidence, later, **maps)
 
 
 def test_content_skips_preserve_categories_and_raw_byte_counts(pin_files):
@@ -1161,8 +1192,9 @@ def test_file_budget_applies_before_content_policy(pin_files):
     assert caught.value.reason_code == "collection_file_limit"
 
 
-def test_collection_byte_overflow_fatal_before_second_transfer(pin_files):
-    root, rev = pin_files({"a.py": b"abc", "b.py": b"def"})
+@pytest.mark.parametrize("second", [b"def", b"\xff\xff\xff"])
+def test_collection_byte_overflow_fatal_before_second_transfer(pin_files, second):
+    root, rev = pin_files({"a.py": b"abc", "b.py": second})
     with patch.object(
         snapshot, "_bounded_git_output", wraps=snapshot._bounded_git_output
     ) as run:

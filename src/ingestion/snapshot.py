@@ -234,14 +234,20 @@ def _read_limited(
             return output
         if len(chunk) > remaining:
             if max_entries is not None:
-                raise ValueError("Git tree output exceeds discovery byte limit")
+                raise IngestionError(
+                    "discovery_byte_limit",
+                    "Git tree output exceeds discovery byte limit",
+                )
             raise SnapshotIntegrityError(
                 "size_mismatch", "Git output exceeds byte limit"
             )
         if max_entries is not None:
             count += chunk.count(b"\0")
             if count > max_entries:
-                raise ValueError("Git tree output exceeds discovery entry limit")
+                raise IngestionError(
+                    "discovery_entry_limit",
+                    "Git tree output exceeds discovery entry limit",
+                )
         output.extend(chunk)
 
 
@@ -315,18 +321,28 @@ def _parse_listing(
     while start < len(listing):
         end = listing.find(b"\0", start)
         if end < 0:
-            raise ValueError("Unterminated Git tree record")
+            raise SnapshotIntegrityError(
+                "malformed_tree_listing", "Unterminated Git tree record"
+            )
         header, _, raw = bytes(listing[start:end]).partition(b"\t")
         match = _TREE_HEADER.fullmatch(header)
         if match is None or not raw:
-            raise ValueError("Malformed Git tree record")
+            raise SnapshotIntegrityError(
+                "malformed_tree_listing", "Malformed Git tree record"
+            )
         mode_type, oid = match.groups()
         if len(oid) != len(revision.commit) or not oid.strip(b"0"):
-            raise ValueError("Invalid Git tree object ID")
+            raise SnapshotIntegrityError(
+                "malformed_tree_listing", "Invalid Git tree object ID"
+            )
         if any(part in (b"", b".", b"..") for part in raw.split(b"/")):
-            raise ValueError("Malformed Git tree path")
+            raise SnapshotIntegrityError(
+                "malformed_tree_listing", "Malformed Git tree path"
+            )
         if raw in leaves:
-            raise ValueError("Duplicate Git tree path")
+            raise SnapshotIntegrityError(
+                "malformed_tree_listing", "Duplicate Git tree path"
+            )
         leaves[raw] = mode_type[:6], oid
         start = end + 1
 
@@ -337,7 +353,9 @@ def _parse_listing(
         child_prefix = raw + b"/"
         child = bisect_left(paths, child_prefix)
         if child < len(paths) and paths[child].startswith(child_prefix):
-            raise ValueError("Git tree path is both a leaf and a directory")
+            raise SnapshotIntegrityError(
+                "malformed_tree_listing", "Git tree path is both a leaf and a directory"
+            )
         mode, oid = leaves[raw]
         try:
             path = raw.decode("utf-8")
@@ -694,7 +712,12 @@ def ingest_snapshot(
     *,
     allowed_root: str | Path,
 ) -> IngestionResult:
-    """Ingest one pinned tree with private single-writer maps and per-command deadlines."""
+    """Ingest one pinned tree with private single-writer maps and per-command deadlines.
+
+    After the per-blob size check, a blob larger than the remaining collection
+    byte budget aborts ingestion before transfer or decoding. This also applies
+    with skip_unsupported=True, even if decoding would have rejected the blob.
+    """
     if not isinstance(policy, IngestionPolicy):
         raise TypeError("Expected an IngestionPolicy")
     root = _directory(local_root)

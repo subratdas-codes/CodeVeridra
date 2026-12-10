@@ -332,3 +332,20 @@ No intermediate test or lint failures and no skips. S1.4 meets its acceptance ch
 | git diff --check and direct whitespace checks on all three untracked files | Passed |
 
 S1.5 acceptance checks passed, with no skipped tests. Final Git status shows only the three approved untracked deliverables on feature/knowledge-graph at the foundation commit. Further milestones require separate approval.
+
+## S1 · PR #1 review corrections
+
+Dinesh and Kamlesh each submitted a static COMMENT review with no blocking findings. Neither review was a formal GitHub approval. The local S1 branch, fetched origin branch and published PR #1 head all matched `d7eb0d30169a69aad9168378371e72471a7d5647` before edits.
+
+| Recommendation | Decision and verification |
+| --- | --- |
+| R1 · Pending | Consolidated integration must pass actual ingestion output to Dinesh’s `chunk_file()` and `validate_chunk()`. This handoff remains unverified. |
+| R2 · Complete | Documented the order of checks in `ingest_snapshot()`. After the per-blob size check, a blob exceeding the remaining collection byte budget aborts ingestion before transfer or decoding, including with `skip_unsupported=True`. A regression case uses invalid UTF-8 in the second blob and verifies the fatal code and a single content transfer. |
+| R3 · Complete | Discovery budget failures raise `IngestionError` with `discovery_byte_limit` or `discovery_entry_limit`. Invalid listing structure raises `SnapshotIntegrityError` with `malformed_tree_listing`. All three are fatal and remain compatible with `ValueError` handlers. Tests check the codes and distinguish these failures from skippable source errors. |
+| R4 · Complete | Ingested a historical Git commit after advancing the branch and changing the index and working tree. The integration test builds shared `SourceEvidence` for billing.py lines 2–4, calls `validate_evidence()` with the returned maps, checks the exact mixed-newline guard and call text, and verifies rejection with the later commit. This establishes static source provenance only. |
+
+**Verification.** The recorded S2 baseline was 580 passing tests. Before the local S2 checkpoint at `d99e01b6497eb6cff3232b3bec13d04e60ee3216`, all 88 parser tests passed with 236/236 parser statements covered. Ruff lint, formatting and staged whitespace checks passed. A secret-pattern scan found no matches in the three checkpoint files. The S2 tree was clean after the commit.
+
+On S1, the full offline suite with ingestion coverage passed all 494 cases in 29.14 s, including the 492 existing cases and two additional regression cases. Coverage was 403/403 ingestion statements. Ruff lint passed, all 33 files passed the format check, and the Git whitespace check passed. The three S1 correction files remain unstaged and uncommitted.
+
+**Consolidated integration check (2026-12-10).** PR #1 was open against `develop`. Its head and the remote feature branch still pointed to `d7eb0d30169a69aad9168378371e72471a7d5647`. The three correction files were unstaged. GitHub reported a clean merge state for that original head, no develop protection, zero check runs and zero commit statuses. The reviews endpoint returned one Copilot COMMENTED record. The two team reviews documented above carry no formal approval. Local and remote `develop` matched `c9e55619e6480bcc00702a2ef5294c9da194f2d6`. The corrected working tree passed 494 tests in 33.61 s with 403/403 ingestion statements covered, Ruff lint, format (33 files) and whitespace checks. S1 integration stopped before merge because the corrected head was unpublished. S2 remains on local checkpoint `d99e01b6497eb6cff3232b3bec13d04e60ee3216`. Combined validation and R1 remain pending.
