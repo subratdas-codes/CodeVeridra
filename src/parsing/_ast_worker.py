@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from functools import cache
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 _HEADER = struct.Struct("!4sI")
 _VERSION = b"CVA1"
@@ -316,10 +316,15 @@ class ParserWorker:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             self.executor = ThreadPoolExecutor(max_workers=1)
-        except BaseException:
-            with suppress(BaseException):
-                self._cleanup_worker()
+        except BaseException as error:
+            self._cleanup_after_error(error)
             raise
+
+    def _cleanup_after_error(self, error):
+        try:
+            self._cleanup_worker()
+        except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError):
+            error.add_note("Parser worker cleanup failed; owned resources may remain")
 
     def _cleanup_worker(self):
         process = self.process
@@ -327,19 +332,29 @@ class ParserWorker:
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=5)
-        try:
-            if process is not None:
+        if self.executor is not None:
+            self.executor.shutdown(wait=True)
+            self.executor = None
+        if process is not None:
+            try:
                 if process.stdin is not None:
                     with suppress(BrokenPipeError):
                         process.stdin.close()
+            finally:
                 if process.stdout is not None:
                     process.stdout.close()
-            if self.executor is not None:
-                self.executor.shutdown(wait=True)
-        finally:
-            if self._worker_directory is not None:
-                directory, self._worker_directory = self._worker_directory, None
-                directory.cleanup()
+        if self._worker_directory is not None:
+            for attempt in range(4):
+                try:
+                    self._worker_directory.cleanup()
+                    self._worker_directory = None
+                    break
+                except OSError as error:
+                    if getattr(error, "winerror", None) not in (32, 33) or attempt == 3:
+                        raise ParserWorkerError(
+                            "Parser worker directory cleanup failed"
+                        ) from None
+                    sleep(0.05 * (attempt + 1))
 
     def _exchange(self, payload):
         _write_frame(self.process.stdin, payload, _REQUEST_LIMIT)
@@ -361,8 +376,11 @@ class ParserWorker:
             if monotonic() >= deadline:
                 raise TimeoutError
             return result
-        except TimeoutError:
-            raise ParserWorkerError("Parser worker timed out") from None
+        except TimeoutError as error:
+            failure = ParserWorkerError("Parser worker timed out")
+            for note in getattr(error, "__notes__", ()):
+                failure.add_note(note)
+            raise failure from None
         except (
             OSError,
             EOFError,
@@ -373,15 +391,18 @@ class ParserWorker:
             RuntimeError,
             MemoryError,
             struct.error,
-        ):
+        ) as error:
             # Protocol, OS and codec errors can contain source-bearing values.
-            raise ParserWorkerError("Parser worker failed") from None
+            failure = ParserWorkerError("Parser worker failed")
+            for note in getattr(error, "__notes__", ()):
+                if note == "Parser worker cleanup failed; owned resources may remain":
+                    failure.add_note(note)
+            raise failure from None
 
     def __exit__(self, exc_type, exc, traceback):
         process = self.process
         if exc_type is not None:
-            with suppress(BaseException):
-                self._cleanup_worker()
+            self._cleanup_after_error(exc)
             return False
         try:
             if process is not None:
@@ -392,9 +413,8 @@ class ParserWorker:
                     raise ParserWorkerError("Parser worker did not exit") from None
                 if process.returncode:
                     raise ParserWorkerError("Parser worker failed")
-        except BaseException:
-            with suppress(BaseException):
-                self._cleanup_worker()
+        except BaseException as error:
+            self._cleanup_after_error(error)
             raise
         try:
             self._cleanup_worker()

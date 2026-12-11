@@ -49,6 +49,90 @@ def file_record(lines, path="billing.py"):
     )
 
 
+@pytest.mark.parametrize("winerror", [32, 33])
+def test_worker_cleanup_retries_transient_sharing_violation(monkeypatch, winerror):
+    worker = ParserWorker()
+    with worker:
+        worker.parse("pass")
+        directory = worker._worker_directory
+        path = Path(directory.name)
+        cleanup = directory.cleanup
+        attempts = []
+
+        def transient():
+            attempts.append(1)
+            assert worker.process.returncode is not None
+            assert worker.executor is None
+            assert worker.process.stdin.closed and worker.process.stdout.closed
+            if len(attempts) < 3:
+                error = PermissionError("private filesystem detail")
+                error.winerror = winerror
+                raise error
+            cleanup()
+
+        monkeypatch.setattr(directory, "cleanup", transient)
+        delays = []
+        monkeypatch.setattr(_ast_worker, "sleep", delays.append)
+    assert len(attempts) == 3 and len(delays) == 2
+    assert not path.exists()
+    worker._cleanup_worker()
+
+
+@pytest.mark.parametrize("winerror,expected_attempts", [(32, 4), (5, 1)])
+def test_persistent_cleanup_failure_preserves_primary_error(
+    monkeypatch, winerror, expected_attempts
+):
+    worker = ParserWorker()
+    worker.parse("pass")
+    directory = worker._worker_directory
+    cleanup = directory.cleanup
+    attempts = []
+
+    def fail():
+        attempts.append(1)
+        error = PermissionError("private filesystem detail")
+        error.winerror = winerror
+        raise error
+
+    primary = ParserWorkerError("Parser worker failed")
+    try:
+        with monkeypatch.context() as patcher:
+            patcher.setattr(directory, "cleanup", fail)
+            patcher.setattr(_ast_worker, "sleep", lambda delay: None)
+            with pytest.raises(ParserWorkerError) as caught, worker:
+                raise primary
+            assert caught.value is primary
+            assert primary.__notes__ == [
+                "Parser worker cleanup failed; owned resources may remain"
+            ]
+            assert "private filesystem detail" not in str(primary.__notes__)
+            assert worker._worker_directory is directory
+            assert len(attempts) == expected_attempts
+    finally:
+        cleanup()
+    worker._cleanup_worker()
+
+
+def test_normal_exit_reports_permanent_cleanup_failure(monkeypatch):
+    worker = ParserWorker()
+    worker.parse("pass")
+    directory = worker._worker_directory
+    cleanup = directory.cleanup
+    try:
+        with monkeypatch.context() as patcher:
+
+            def fail():
+                raise PermissionError("private filesystem detail")
+
+            patcher.setattr(directory, "cleanup", fail)
+            with pytest.raises(ParserWorkerError, match="cleanup failed"), worker:
+                pass
+            assert worker._worker_directory is directory
+    finally:
+        cleanup()
+    worker._cleanup_worker()
+
+
 @pytest.mark.parametrize(
     "source, lines, kinds",
     [
