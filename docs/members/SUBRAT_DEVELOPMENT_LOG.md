@@ -535,3 +535,10 @@ Cleanup now terminates and reaps the process, joins the executor, closes owned p
 Five new deterministic cases cover transient sharing/lock failures, persistent sharing failure, immediate failure for another permission error, primary exception identity and secondary notes, retained ownership and repeat cleanup, and normal-exit failure reporting. Mocks do not establish the actual Windows handle owner.
 
 Python 3.11.9 imported the worker from this isolated worktree. Focused parser/worker tests passed 123, the full isolated suite passed 711 (706 plus five new cases), and shared integration passed 19. Every verification command exited 0. Ruff lint, formatting (38 files) and whitespace checks passed. Coverage measured ingestion 403/403, parser 241/241, symbols 190/190 and worker parent process 237/308 (77%), totaling 1071/1142 (94%). Worker subprocess execution coverage was not measured. No reported cache artifact directory was present in either checkout. All seven original development worktree hashes matched their recorded pre-task values. Kamlesh must rerun the previously failing fault variants and confirm directory removal on the affected Windows host.
+
+
+## S2-HF1.4C Test teardown correction
+
+The persistent-cleanup fault test now calls the worker's bounded cleanup from its finally block after the cleanup mock is restored. The retained directory owner is preserved, along with primary exception identity, sanitized secondary reporting and exact mocked attempt counts. Production files are unchanged.
+
+Python 3.11.9 verification passed both affected variants (2), all worker fault variants (7), the parser file (123), the full isolated offline suite (711) and shared integration (19). All processes exited 0. Ruff lint, formatting (38 files) and whitespace checks passed. No reported cache artifact directory appeared. All seven original development file SHA-256 hashes match their recorded values. Kamlesh's rerun of this commit on the reporting machine remains pending.

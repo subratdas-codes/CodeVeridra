@@ -85,7 +85,6 @@ def test_persistent_cleanup_failure_preserves_primary_error(
     worker = ParserWorker()
     worker.parse("pass")
     directory = worker._worker_directory
-    cleanup = directory.cleanup
     attempts = []
 
     def fail():
@@ -109,7 +108,7 @@ def test_persistent_cleanup_failure_preserves_primary_error(
             assert worker._worker_directory is directory
             assert len(attempts) == expected_attempts
     finally:
-        cleanup()
+        worker._cleanup_worker()
     worker._cleanup_worker()
 
 
