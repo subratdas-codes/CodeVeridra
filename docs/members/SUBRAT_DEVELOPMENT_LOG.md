@@ -515,3 +515,30 @@ The consolidated suite covered historical pinned Git provenance, Unicode and mix
 ## S3.5D.3 · Final audit and conditional publication
 
 Final audit began on feature/knowledge-graph at 97e1be6ddc7804708f8b340eb401f400b41a8a34 with an empty index and only the six approved working-tree paths. The production and test files match the accepted S3.5D.2C state; only this audit entry was added afterward. R5 remains on the dedicated isolated worker path; R7 enforces the strict admitted-character lower bound and zero-line syntax rejection; R8 continues to state the source/AST trust boundary and that static symbols do not prove execution. Reported worker and aggregate coverage explicitly exclude subprocess execution. No schema or dependency paths changed. The scoped credential-pattern scan over all six approved files, including the untracked worker, found no matches; `.env` was not read. PR #2 was verified open with `develop` as base. Ruff lint, formatting and staged whitespace checks are recorded at publication.
+
+
+## S2-HF1 · Windows AST worker filesystem isolation
+
+A Windows team member reproduced five cache files (1,039,108 bytes total) under a literal %SystemDrive% directory with the previous worker environment. Six local probes produced no files. Verification of the exact artifact on the reporting machine remains pending.
+
+Each worker now uses a private temporary working directory outside the project. Snapshot parsing reuses the directory and process sequentially. Windows children receive SystemRoot, SystemDrive and ProgramData plus private TEMP and TMP paths. The absolute script path, isolated interpreter flags, warning policy, protocol and deadlines are preserved. Cleanup follows worker termination and reaping. This change addresses relative writes and does not provide OS-level containment.
+
+Regression tests exercise the launch allowlist, startup and exchange failures, cleanup, snapshot reuse and a synthetic relative cache write. On the reporting machine, repeat the original disposable-directory reproduction and the corrected launch, comparing filenames, sizes and checkout status without opening cache databases.
+
+
+## S2-HF1.4A Exceptional cleanup correction
+
+The reported Windows WinError 32 did not reproduce locally. All seven original fault variants passed before correction. Inspection confirmed that failed directory removal lost its retained owner reference and exceptional exit suppressed the secondary error. The outstanding handle owner remains unknown.
+
+Cleanup now terminates and reaps the process, joins the executor, closes owned pipes, and then removes the private directory. Successful removal clears the directory reference. Failed removal retains it for a later explicit cleanup attempt. Windows sharing and lock violations (32 and 33) receive up to four attempts with delays of 0.05, 0.10 and 0.15 seconds, totaling 0.30 seconds. Other filesystem errors fail immediately. This retry happens after resource release and outside the request deadline. Persistent failure is sanitized. An active primary exception receives a sanitized secondary-cleanup note, including startup errors subsequently translated to ParserWorkerError. Normal exit raises ParserWorkerError on permanent cleanup failure.
+
+Five new deterministic cases cover transient sharing/lock failures, persistent sharing failure, immediate failure for another permission error, primary exception identity and secondary notes, retained ownership and repeat cleanup, and normal-exit failure reporting. Mocks do not establish the actual Windows handle owner.
+
+Python 3.11.9 imported the worker from this isolated worktree. Focused parser/worker tests passed 123, the full isolated suite passed 711 (706 plus five new cases), and shared integration passed 19. Every verification command exited 0. Ruff lint, formatting (38 files) and whitespace checks passed. Coverage measured ingestion 403/403, parser 241/241, symbols 190/190 and worker parent process 237/308 (77%), totaling 1071/1142 (94%). Worker subprocess execution coverage was not measured. No reported cache artifact directory was present in either checkout. All seven original development worktree hashes matched their recorded pre-task values. Kamlesh must rerun the previously failing fault variants and confirm directory removal on the affected Windows host.
+
+
+## S2-HF1.4C Test teardown correction
+
+The persistent-cleanup fault test now calls the worker's bounded cleanup from its finally block after the cleanup mock is restored. The retained directory owner is preserved, along with primary exception identity, sanitized secondary reporting and exact mocked attempt counts. Production files are unchanged.
+
+Python 3.11.9 verification passed both affected variants (2), all worker fault variants (7), the parser file (123), the full isolated offline suite (711) and shared integration (19). All processes exited 0. Ruff lint, formatting (38 files) and whitespace checks passed. No reported cache artifact directory appeared. All seven original development file SHA-256 hashes match their recorded values. Kamlesh's rerun of this commit on the reporting machine remains pending.
