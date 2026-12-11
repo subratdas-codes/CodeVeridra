@@ -1673,3 +1673,241 @@ The historical test now calls the real S2 worker through `parse_snapshot()` and 
 | EERE suite with exact coverage totals | 701 | 0 |
 
 EERE covered 2,306/2,311 statements (99.78%) and 869/878 branches (98.97%). The full run completed successfully, but Windows PowerShell could not decode its coverage JSON. The EERE-only run reported the exact totals through Python's JSON reader. Ruff lint, formatting (55 files), and staged and working-tree whitespace checks passed. No repository cache appeared. All six pre-existing temporary worker directories remained, and no new directories were left over. The three staged incoming paths retained their original blob IDs. The R6 test and this log remain outside the index.
+
+## K6.1 — Independent evaluation protocol foundation
+
+Started at `f17b92164ffce7818185b9efb9157bce31c1ebb0` on `feature/eere-evaluation`. The R6 commit was present and the index and working tree were clean. Added only the local evaluation module, its focused tests, and this entry. K6.1 constructs and validates the audit populations. CSR and ORR calculations and shared `EvaluationResult` construction belong to K6.2 and K6.3.
+
+### Code walkthrough in Hinglish
+
+| Lines in `src/evaluation/metrics.py` | Kaam |
+| --- | --- |
+| 18–32 | Field aliases blank text aur invalid SHA-256 shape reject karte hain. `_digest()` domain tag aur payload ko JSON array mein rakhta hai. Object keys sort hote hain. Claim aur citation lists ka order same rehta hai. JSON string boundaries ki wajah se `["ab","c"]` aur `["a","bc"]` collide nahi karte as concatenated strings. Unicode escapes exact spelling preserve karte hain. `answer_fingerprint()` pehle answer revalidate karke answer ID, query ID, ordered claim text aur citation IDs hash karta hai. |
+| 35–74 | `_Record` strict, frozen records banata hai. `ReviewManifest` pinned revision, exact query text, answer fingerprint, reviewer reference, aur required obligations ka snapshot hai. `binding` manifest UUID, complete manifest digest, protocol name/version aur label set ID/version copy karta hai. Ek field change hui toh old label stale hai, even if UUID stays the same. |
+| 77–102 | Claim aur obligation verdict enums alag hain. Har assessment apna exact binding, item key, verdict aur nonblank rationale carry karta hai. Claim index zero-based hai. Obligation apne UUID se identify hoti hai. |
+| 105–135 | Report cited aur uncited claim indices alag rakhta hai. `obligation_ids` mein `None` ka matlab inventory unknown hai aur `()` confirmed empty hai. Unreviewed properties eligible IDs se reviewed IDs subtract karti hain while preserving original order. Omitted obligation apni assessment aur original UUID ke saath visible rehti hai. |
+| 138–181 | `evaluate_answer()` query, answer aur manifest ko revalidate karta hai. Pehle query identity, text aur snapshot match karta hai, phir answer ID aur digest. Independent obligations duplicate UUIDs par reject hoti hain. Anchored file metadata dobara validate hota hai. Existing `trace_claim_provenance()` pinned anchor aur citation spans check karta hai and provides traces. |
+| 183–199 | Traces ko cited aur uncited indices mein divide karte hain. Set membership se eligibility check hoti hai. Har submitted claim ka manifest binding validate hota hai. Unknown, uncited, duplicate aur stale claim assessment reject hoti hai. |
+| 201–224 | Unknown inventory par obligation labels accept nahi hote. Known inventory mein har assessment exact binding aur obligation UUID match karta hai. Duplicate check assignment se pehle hoti hai, taaki dict purana review overwrite na kare. Runtime `SATISFIED` ke liye approved runtime evidence handoff chahiye, jo abhi is interface mein available nahi hai. |
+| 226–235 | Dictionaries se assessments canonical claim/manifest order mein return hote hain. Missing eligible rows unreviewed rehti hain. Report koi pass count, denominator ya rate emit nahi karta. |
+
+Billing mein ek claim ke paas line 4 aur lines 2–4 dono citations ho sakti hain, lekin cited population mein claim index ek baar aata hai. Agar do cited claims mein sirf easy claim assess hua, report doosra index unreviewed dikhata hai. Independent reviewer runtime obligation omit hone par `OMITTED` label rakh sakta hai, even if answer has no corresponding claim. K1–K5 ke generated obligations, recovery verdicts aur stop reasons evaluator inputs hi nahi hain. Structural provenance validate hoti hai, independent verdict overwrite nahi hota.
+
+Manifest aur answer digests content consistency checks hain. Caller trusted, pinned source maps aur independent reviewer labels supply karta hai. Digest reviewer ki identity authenticate nahi karta aur same-length substituted source independently authenticate nahi hota. `UNAVAILABLE` review label ke liye protocol-level reviewer justification chahiye. Runtime execution ko static citation se establish nahi karte. No shared schema or K1–K5 change was needed.
+
+Let C be claims, O obligations, A supplied assessments, and B serialized manifest/answer bytes. Population construction and label indexing take expected O(C + O + A) time and O(C + O + A) working space outside provenance validation. Canonical JSON and hashing add O(B) byte work and space, with sorting over fixed-shape object keys. The reused provenance helper also reads cited source spans. Its cost depends on source text length, not solely the number of citations.
+
+### Interview questions
+
+- **Why store both a manifest ID and a digest?** ID review ko identify karta hai. Digest unchanged ID ke under modified query, population, reviewer reference, ya answer version detect karta hai.
+- **How is omitted different from unreviewed?** `OMITTED` independent reviewer ka final verdict hai. Unreviewed item ke paas final verdict abhi nahi hai.
+- **Why is an uncited claim still visible?** Eligibility aur audit alag hain. It remains visible for coverage review, even though CSR eligibility requires a citation.
+- **Can a K5 result make an evaluation item pass?** Nahi. Review assessment comes from the independent label set. Scoring will use it only after validating the full eligible population.
+
+### Errors and offline verification
+
+The first Ruff check flagged an unnecessary `dict()` call in the fixture. It now uses a dictionary literal. The initial focused run passed 37 tests and showed a Pydantic serializer warning for an intentionally forged verdict. The boundary now dumps with serializer warnings disabled and still rejects that verdict through strict Pydantic validation. Two more tests cover a missing anchor file and forged metadata for an uncited anchor.
+
+All final runs used the existing Windows Python 3.11.9 environment with no dependency synchronization. The full suite includes the focused suites.
+
+| Check | Result | Exit |
+| --- | ---: | ---: |
+| K6.1 focused | 39 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full regression with branch coverage | 1,451 passed | 0 |
+| Evaluation statements / branches | 134/134 and 34/34 | 0 |
+| EERE statements / branches | 2,306/2,311 and 869/878 | 0 |
+| Ruff lint, formatting, whitespace | Passed | 0 |
+
+No repository-local Windows cache appeared. The worker directory inventory did not change. The index was empty, with only the approved three paths changed in the working tree.
+
+## K6.2 — Citation Support Rate
+
+Started at `f17b92164ffce7818185b9efb9157bce31c1ebb0` with the three approved K6.1 files still outside the index. K6.2 adds claim scoring to the same evaluation module and preserves the 39 existing protocol tests. The shared evaluation schema is unchanged.
+
+### Hinglish code walkthrough
+
+| Code location | Kaam |
+| --- | --- |
+| `metrics.py:78` | `ClaimVerdict.PARTIAL` ek final reviewer verdict hai. Claim ke kuch material assertions supported hain, par full claim pass nahi hua. |
+| `metrics.py:140` | `CitationSupportEvaluation` shared result aur local audit ko saath return karta hai. Consumer ko counts ke saath exact manifest, label versions, assessed claims, uncited claims aur unreviewed indices milte hain. |
+| `metrics.py:244` | `evaluate_citation_support()` pinned query, answer, manifest, source maps aur labels leta hai. Caller-supplied denominator ya prebuilt audit input nahi hai. |
+| `metrics.py:255` | K6.1 `evaluate_answer()` identity aur citations validate karke eligible cited indices banata hai. Duplicate, stale, foreign aur uncited claim labels wahi reject hote hain. |
+| `metrics.py:265` | Shared protocol string JSON mein `[name, version]` store karti hai. Brackets aur escaping field boundaries clear rakhte hain, even if a name contains punctuation. Label-set identity audit mein rehti hai. |
+| `metrics.py:269` | Counts ki starting value `None` hai. Agar koi eligible claim unreviewed hai, counts absent rehte hain aur reason explain karta hai ki review incomplete hai. Obligation inventory unknown ho ya obligations unreviewed hon, CSR completion sirf claim review check karti hai. |
+| `metrics.py:274` | Complete review mein denominator eligible claim indices ki length hai. Sirf exact `SUPPORTED` verdict ek pass count karta hai. `UNSUPPORTED`, `PARTIAL` aur `AMBIGUOUS` zero credit dete hain. Empty population ke liye `0/0` and a reason store hote hain. |
+| `metrics.py:281` | Shared `EvaluationResult` count pair aur reason validate karta hai. Uski derived `rate` property measured zero ke liye `0.0` aur empty/incomplete cases ke liye `None` deti hai. |
+
+Billing draft mein line 4 sirf call dikhati hai, so reviewer ka `UNSUPPORTED` label `0/1` deta hai. Revised answer lines 2–4 se dono guards cover karta hai and independent `SUPPORTED` label `1/1` deta hai. Do alag source spans together ek claim support kar sakte hain. Claim denominator mein ek baar hi count hota hai. Uncited runtime uncertainty visible rehti hai, and this score makes no claim about runtime execution. Semantic labels reviewer input hain. Scorer source provenance validate karta hai, lekin reviewer ke verdict ko K1–K5 outcome se replace nahi karta.
+
+Let C be the number of cited claims and A the number of submitted claim assessments. After K6.1 validation, completeness builds an assessed-index set and walks the cited indices. The CSR pass takes O(C + A) expected time and O(A + C) auxiliary space in the worst case, including the tuple of missing indices. Complete reviews count supported labels in one more linear walk. K6.1 hashing and source-span validation costs apply separately.
+
+### Interview questions
+
+- **Ek claim, do independent citations. Denominator kitna?** Ek. Reviewer dono spans jointly check karta hai.
+- **Partial aur unreviewed mein farq?** Partial final adverse verdict hai, so complete review mein zero credit. Unreviewed case mein score publish nahi hota.
+- **Kya 100% CSR sab obligations resolved prove karta hai?** Nahi. CSR measured cited claims ki support batata hai. Uncited claims aur obligation inventory audit mein visible hain.
+- **Claim order badalne par same labels kyun reject hote hain?** Claim indices ordered answer se tied hain. Answer fingerprint aur manifest binding stale labels detect karte hain.
+
+### Offline verification
+
+All final runs used the existing Windows Python 3.11.9 environment. Fourteen CSR cases cover the billing draft and revision, collective citation support, adverse verdicts, missing reviews, empty populations, unknown and unfinished obligation reviews, rejected label bindings, deterministic ordering, and serialization. Ruff corrected import order and formatting before verification.
+
+| Check | Result | Exit |
+| --- | ---: | ---: |
+| Evaluation focused, including all 39 K6.1 cases | 53 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full regression with branch coverage | 1,465 passed | 0 |
+| Evaluation statements / branches | 151/151 and 38/38 | 0 |
+| EERE statements / branches | 2,306/2,311 and 869/878 | 0 |
+| Ruff lint, formatting, and whitespace | Passed | 0 |
+
+These runs overlap. The repository-local worker cache remained absent and the six pre-existing worker directories were unchanged. The index remained empty. K6.3 obligation resolution scoring is a separate milestone.
+
+## K6.3 — Obligation Resolution Rate
+
+Started at `f17b92164ffce7818185b9efb9157bce31c1ebb0` with the approved K6.1–K6.2 changes outside the index. ORR uses the independent inventory in the manifest and the reviewer's final obligation labels. K1's generated obligations, K3 projections, and K5 recovery outcomes do not enter the score. The shared schemas and dependencies remain unchanged.
+
+### Hinglish code walkthrough
+
+| Code location | Kaam |
+| --- | --- |
+| `metrics.py:85` | `ObligationVerdict.PARTIAL` ek final verdict hai. Requirement ka kuch part resolve hua hai, toh obligation denominator mein rehti hai aur pass credit zero hai. |
+| `metrics.py:101` | `UnavailabilityJustification` reviewer se nonblank protocol rule aur independent evidence reference leta hai. General rationale like “search mein kuch nahi mila” se unavailable assessment score nahi hota. Fields reviewer ki supplied justification ko record karte hain. Referenced material ko authenticate karna review protocol ki responsibility hai. The optional field preserves existing audit-only K6.1 labels. |
+| `metrics.py:154` | `ObligationResolutionEvaluation` shared result aur canonical local audit saath rakhta hai. Protocol name aur version CSR ke same JSON encoding mein jaate hain. |
+| `metrics.py:310` | ORR entry point original query, answer, manifest, source maps aur obligation assessments leta hai. Caller se denominator ya precomputed audit nahi leta. |
+| `metrics.py:321` | K6.1 `evaluate_answer()` answer fingerprint, pinned revision, evidence provenance, label bindings, duplicate checks aur runtime boundary validate karta hai. CSR labels ki completion ORR ka gate nahi hai. |
+| `metrics.py:330` | `UNAVAILABLE` ke liye justification presence check hoti hai before metric projection, even when some other obligations are unreviewed. Failed retrieval se koi status infer nahi hota. |
+| `metrics.py:337` | Inventory `None` hai toh counts absent aur reason unknown hai. Known inventory mein koi review missing hai toh counts absent aur reason incomplete hai. Confirmed empty inventory `0/0` aur reason deti hai. |
+| `metrics.py:344` | Complete review ka denominator manifest ke obligation IDs ki count hai. Sirf `SATISFIED` numerator badhata hai. All-adverse complete review measured zero produce karti hai. |
+| `metrics.py:353` | `EvaluationResult` pair aur reason validate karta hai. Canonical audit manifest order mein all assessed obligations preserve karti hai, including omitted and partial items. |
+
+Billing draft mein line 4 akeli guards establish nahi karti aur runtime obligation omitted hai, so independent review gives `0/2`. Revised evidence lines 2–4 guards support karti hai, lekin last job runtime unverified hai, so `1/2`. Dono answer versions same obligation IDs rakhte hain. Each gets its own binding and labels. Evidence retrieval unsuccessful hona `MISSING` reh sakta hai. `UNAVAILABLE` needs an independent, protocol-grounded determination. Static code cannot establish actual runtime satisfaction, and the K6.1 handoff still rejects that verdict.
+
+Let O be the number of manifest obligations and A the submitted obligation assessments. After K6.1 revalidation, ORR checks unavailability in one assessment pass, checks completeness with an ID set, and counts satisfied verdicts in one more pass. This takes O(O + A) expected time and O(O + A) auxiliary space in the worst case. K6.1 hashing, claim-population construction, and source-span validation costs apply separately.
+
+### Interview questions
+
+- **K1 ne obligation miss ki. ORR denominator se remove hogi?** Nahi. Denominator independent inventory se aata hai. Reviewer us item ko omitted assess kar sakta hai.
+- **Unknown aur confirmed empty mein kya farq hai?** Unknown means required population establish nahi hui, so counts absent. Confirmed empty means review found zero required items, so counts `0/0`. Dono ka rate `None` hai.
+- **Ek obligation satisfied aur do unreviewed. ORR one-third hai?** Nahi. Review complete hone tak ORR unmeasured hai.
+- **Search failed. Unavailable kab use karein?** Jab independent reviewer protocol rule aur supporting evidence reference provide kare. Failed search alone gives no such determination.
+- **CSR incomplete, ORR complete. Kya ORR report ho sakti hai?** Haan. Eligibility aur completion rules alag hain. Citation provenance validation still applies.
+
+### Offline verification
+
+Twenty new ORR cases cover the billing drafts, CSR independence, all adverse verdicts, incomplete and unknown reviews, empty inventory, runtime restrictions, failed-retrieval rationale, missing or malformed unavailability justification, rejected bindings, manifest order, and round-trip serialization. One initial test patch missed the Ruff-formatted context and applied no changes. It was reapplied against the actual file. The first focused test run after implementation passed.
+
+| Check on existing Windows Python 3.11.9 | Result | Exit |
+| --- | ---: | ---: |
+| Evaluation focused, including the 53 existing cases | 73 passed | 0 |
+| Existing EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full regression with branch coverage | 1,485 passed | 0 |
+| Evaluation statements / branches | 177/177 and 48/48 | 0 |
+| EERE statements / branches | 2,306/2,311 and 869/878 | 0 |
+| Ruff lint, formatting, and whitespace | Passed | 0 |
+
+These runs overlap. No repository-local Windows cache appeared, and the worker directory inventory was unchanged. Only the three approved evaluation and log paths changed. The index stayed empty.
+
+## K6.4 — Reproducible aggregation and matched populations
+
+Started from `f17b92164ffce7818185b9efb9157bce31c1ebb0` with the K6.1–K6.3 files outside the index. A batch selects one metric. CSR units are cited claims and ORR units are required obligations. Each case score is recomputed through the existing scorer from its pinned inputs and independent labels. The shared `EvaluationResult` remains a per-answer record.
+
+### Hinglish code walkthrough
+
+| Code location | Kaam |
+| --- | --- |
+| `metrics.py:160` | `ExpectedCase` stable case ID ko exact `ReviewManifest` se bind karta hai. Is manifest mein query ID aur text, repository commit, answer ID/fingerprint, protocol, label versions aur independent obligations already locked hain. |
+| `metrics.py:165` | `AggregationManifest` benchmark, system/run identity, one metric, review versions aur ordered expected cases record karta hai. Reviewer results se denominator ki case list generate nahi hoti. |
+| `metrics.py:177` | `CaseSubmission` original query, answer, source maps aur labels leta hai. Count ya supplied score ka field nahi hai. `CaseEvaluation` mein recomputed score, audit aur source input digest store hota hai. |
+| `metrics.py:198` | Aggregate mein measured, empty, missing aur unmeasured case IDs separately milte hain. Count pair aur rates incomplete batch mein absent hain. Aggregation fingerprint also travels with the report. |
+| `metrics.py:430` | `_population()` batch ko revalidate karta hai, exact protocol/label-set pair check karta hai, aur expected cases ko dict mein index karta hai. Duplicate case IDs, answer IDs, pinned query IDs, and duplicate or foreign obligations reject hote hain. |
+| `metrics.py:461` | `validate_matched_populations()` dono systems ke benchmark, metric, review versions, case IDs, exact queries, revisions aur obligations compare karta hai. Different answer IDs, fingerprints aur answer-bound reviews allowed hain. Unknown obligation inventory par matched-population claim reject hota hai. |
+| `metrics.py:490` | `_score_case()` selected metric ke existing validated scorer ko route karta hai. Other metric ke submitted labels reject hote hain. Submitted source maps aur pinned metadata canonical JSON se hash hote hain. |
+| `metrics.py:534` | `aggregate_evaluation()` unexpected, duplicate aur stale submissions reject karta hai. Before JSON serialization, it checks unchecked model-copy fields too, since otherwise serialization could drop a forged count. Manifest binding mismatch se shortened inventories reject hoti hain. |
+| `metrics.py:554` | Scores manifest order mein recompute hote hain. Missing case alag record hota hai. Confirmed empty case zero counts carry karta hai, but undefined rate macro sum mein nahi aata. Measured zero ordinary measured case hai. |
+| `metrics.py:577` | Missing ya unmeasured case hone par final aggregate counts/rates absent hain. Otherwise micro = exact `Fraction(sum(passed), sum(total))`; macro = exact sum of per-case fractions divided by measured case count. Float conversion sirf output par hota hai. Versioned digest canonical manifest aur scored audit se banta hai. |
+
+Billing draft aur revision separate matched batches hain. Draft CSR `0/1` aur ORR `0/2` hai. Revised CSR `1/1` aur ORR `1/2` hai. Single measured case mein micro aur macro same hote hain. Do CSR cases `2/2` aur `0/1` ho toh micro `2/3` hai, macro `1/2`. In a benchmark comparison, CSR eligible claim counts can legitimately differ across systems. Report the uncited inventory and denominators with the rates. The complete registered case list and obligation inventories must still match.
+
+Let E be expected cases, S submissions, A the total review records across cases, and B serialized input and audit bytes. Case indexing, matching, and aggregation visit O(E + S) case entries with average O(1) lookups. Review validation, source processing, and per-case comparisons add their own work over A and the source data. Hashing is linear in serialized bytes, after JSON key sorting. The wrapper retains O(E + S) case/index entries plus validated submissions, audits, and serialization buffers. Fraction operations are exact, and their integer cost can grow when many denominators have different prime factors.
+
+The manifest must be independently registered. A digest detects a changed input relative to that commitment. It does not prove the original manifest was complete, authenticate reviewer judgments, or prove source maps originated at their declared revisions. System comparisons use the same independent ground truth, plus trusted snapshot inputs.
+
+### Interview questions
+
+- **Ek case `2/2`, doosra `0/1`. Micro aur macro kya hain?** Micro `2/3`, because each item has equal weight. Macro `(1 + 0)/2`, because each case has equal weight.
+- **Why does `0/0` not add a macro zero?** Empty case ka rate undefined hai. `0/1` measured zero hai aur average mein include hota hai.
+- **Kya same case ID enough hai for comparison?** Nahi. Query text, revision, independent obligation inventory aur review versions match karte hain. System answers aur their labels can differ.
+- **Why recompute counts?** A plausible `1/1` could omit a failed required item. Locked manifest and validated labels define the actual population.
+- **Missing and incomplete mein farq?** Missing case submit nahi hua. Incomplete case details aayi hain but its measure is undefined. Both block final batch rates and appear separately in the audit.
+
+### Offline verification
+
+Added 31 aggregation regression cases, including matched billing runs with different answer IDs, unequal CSR/ORR weights, empty and missing cases, unknown obligation inventories, shortened inventories, forged counts, stale and incompatible labels, cross-revision submissions, and deterministic replay. The initial focused run passed 102 cases. Before consolidated verification, the boundary was tightened to reject forged fields attached through an unchecked model copy and to reject comparing unknown obligation inventories. The final suite also covers a confirmed empty benchmark.
+
+| Check with existing Windows Python 3.11.9 | Result | Exit |
+| --- | ---: | ---: |
+| Evaluation focused, including the 73 existing cases | 104 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full regression with branch coverage | 1,516 passed | 0 |
+| Evaluation statements / branches | 301/301 and 92/92 | 0 |
+| EERE statements / branches | 2,306/2,311 and 869/878 | 0 |
+| Ruff lint, formatting, and whitespace | Passed | 0 |
+
+These runs overlap. No repository cache appeared, and the worker directory inventory was unchanged. Only the three approved files changed, and the index remained empty.
+
+## K6.5 — Evaluation reporting and K6 final audit
+
+Started at `f17b92164ffce7818185b9efb9157bce31c1ebb0` with K6.1–K6.4 outside the index. The reporting API rebuilds CSR and ORR from original inputs through the existing K6.4 aggregator. Both JSON and plain text are views of a single report or comparison model.
+
+### Hinglish code walkthrough
+
+| Code location | Kaam |
+| --- | --- |
+| `metrics.py:600` | `MeasurementKind` synthetic fixture aur caller-declared executed benchmark ko clearly separate karta hai. `EvaluationRunInput` raw submissions leta hai. Shared result, count ya delta input field nahi hai. |
+| `metrics.py:613` | Local run report mein format version, measurement kind, both aggregate audits, aur report fingerprint rehte hain. Comparison baseline/candidate reports ke saath metric aur case deltas retain karti hai. |
+| `metrics.py:649` | `build_evaluation_report()` checks metric order, benchmark/system/run IDs, protocol and label-set versions, expected case IDs, aur har case ka exact review binding. Binding changed query, revision, answer, reviewer, ya obligation inventory detect karti hai. Dono metrics fir existing aggregation se rebuild hote hain. |
+| `metrics.py:687` | Counts ko `Fraction` mein convert karke exact per-case aur aggregate rates nikale jaate hain. Percentage-point difference `100 × (candidate − baseline)` hai. Float conversion subtraction ke baad hoti hai. |
+| `metrics.py:721` | Matched population check dono runs ke same case definitions verify karta hai. Agar rate undefined ho ya measured-case IDs differ karein, headline delta absent rehta hai. Case rows baseline manifest order mein align hoti hain. Missing case aur undefined case rate separate reasons dikhate hain. |
+| `metrics.py:779` | JSON serializer keys sort karta hai aur undefined fields `null` rakhta hai. Replay validators original run inputs se fresh report banate hain, duplicate JSON keys reject karte hain, phir full canonical content compare karte hain. Forged fingerprint, count, rate, label version, revision, or delta match nahi karta. |
+| `metrics.py:828` | Text renderer same model se counts, micro/macro rates, missing cases, uncited claims, unresolved obligations, and provenance print karta hai. Display par percentages aur percentage points round hote hain. |
+
+Billing draft CSR `0/1`, ORR `0/2` hai. Revision CSR `1/1`, ORR `1/2` hai. Synthetic comparison shows **+100 pp CSR** aur **+50 pp ORR**. Missing runtime evidence ORR audit mein `MISSING` rehti hai. Reports safe arithmetic aur traceable labels dikhati hain. These fixture values are not benchmark performance.
+
+Let C be expected cases, A be reported assessment/obligation entries, and B be the serialized report bytes. After scoring, comparison indexes submitted cases and traverses the matched inventories. It takes expected O(C + A) traversal work and O(C) comparison/index space, plus exact fraction arithmetic whose integer cost grows with varied denominators. Rendering takes O(C + A) traversal plus output, fingerprinting, and canonical serialization work, including key sorting. Replay reruns scoring and aggregation and needs O(B) space to hold and compare the parsed and rebuilt reports.
+
+### Interview questions
+
+- **50% se 75% ka change 25% hai?** Report `+25 pp` dikhati hai. It is the difference between two rates in percentage points.
+- **Dono rates 100% hon toh headline delta hamesha zero hai?** Nahi. Agar measured cases differ karte hain, comparison headline withhold karti hai.
+- **Signed delta JSON mein edit kar diya, kaise pata chalega?** Replay original inputs se exact delta rebuild karta hai. Edited value canonical comparison pass nahi karegi.
+- **Can a report fingerprint certify an experiment actually ran?** Nahi. It supports reproducibility for supplied inputs. The execution classification is caller declared.
+
+### Final audit scope, limitations, and K7 handoff
+
+- K6.1 retains reviewed populations and independent labels. K6.2 and K6.3 keep CSR and ORR denominators separate. K6.4 aggregates exact fractions and exposes incomplete coverage. K6.5 projects and replays both metrics together.
+- Reports preserve per-answer counts, manifest and label versions, pinned revisions, and source/aggregate/report fingerprints. Replay validates consistency with trusted inputs. It cannot authenticate independent reviewer decisions, prove source maps came from Git, or prove an experiment ran.
+- Runtime support boundaries are unchanged. There is no inferred unavailability or runtime satisfaction from static citations. An undefined report delta stays absent. CSR counts and uncited claims should be reviewed when eligible claim populations differ.
+- K7 can consume registered manifests, original case submissions, and replayable reports. A real K7 run must additionally capture system/model/retrieval settings, matched budgets, latency, retrieval and model call counts, fixture or benchmark designation, and failure reasons. K6 supplies no fabricated effectiveness or speed results. Retrieval relevance, context precision/recall, and a separate citation coverage rate remain outside the shared metric schema.
+- Proposed commit message for separate approval: `feat(evaluation): add reproducible CSR and ORR reporting`.
+
+### Final offline verification
+
+The initial Ruff check caught a type error reported as `ValueError` and two ambiguous-looking adjacent string literals in the text renderer. The boundary now raises `TypeError`, and the string fragments are grouped explicitly. The first focused verification passed.
+
+| Check with existing Windows Python 3.11.9 | Result | Exit |
+| --- | ---: | ---: |
+| Evaluation focused, including all 104 existing cases | 132 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full regression with branch coverage | 1,544 passed | 0 |
+| Evaluation statements / branches | 458/458 and 144/144 | 0 |
+| EERE statements / branches | 2,306/2,311 and 869/878 | 0 |
+| Ruff lint, formatting, whitespace, and protected-path checks | Passed | 0 |
+
+The runs overlap. The 28 new reporting cases cover synthetic billing replay, exact signed deltas, metadata/binding mismatches, unequal measured populations, incomplete and empty reviews, missing cases, before/after report serialization, forged counts/rates/deltas/provenance, and duplicate JSON keys. The original 104 evaluation tests and shared contracts passed. Final Git scope contains the evaluation module, its tests, and this log only. The index is empty and there are no shared-schema, EERE production, or dependency changes. The checkout had no Windows parser cache before or after verification, and all six pre-existing worker directories matched their initial metadata. No new worker directories remained.
