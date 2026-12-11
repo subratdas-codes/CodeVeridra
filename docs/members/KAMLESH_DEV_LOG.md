@@ -1618,3 +1618,58 @@ All reported zero failed, skipped, xfailed and deselected tests. EERE coverage: 
 Git divergence audit was read-only: local HEAD and live `origin/feature/eere-evaluation` both equal f8bc1ed0fddccd95e817d7e22ef9ce8248ada9fd; current upstream counts are 0 ahead and 0 behind. The earlier four-ahead observation compared local HEAD with a stale tracking ref at c9e5561. The local reflog records `origin/feature/eere-evaluation` updating “by push” to f8bc1ed on 2026-12-11 10:19 +0530, which explains why the current count is zero. No remote update was issued during this audit.
 
 The current branch and working-tree checkpoint remain uncommitted: only this development log, `src/eere/correction.py`, and `tests/eere/test_correction.py` are changed; index is empty. K5.4 is ready for explicit local commit approval. No K6 work was started.
+
+## Historical R6 integration — synchronized S1→S2→S3→K2 regression
+
+Added `tests/eere/test_historical_r6_integration.py` after the approved PR #2 synchronization. The test creates a temporary Git repository, commits revision A with a decorated `Kelvin` definition and mixed CRLF/CR/LF endings, commits changed revision B, and then changes the working tree again without committing. It invokes the real S1 `ingest_snapshot`, S2 `parse_snapshot`, S3 `extract_snapshot_symbols`, and K2 `verify_proposition` APIs. It never imports or executes the analyzed source.
+
+S1 is asked for commit A after the repository has advanced to B and the worktree is dirty. The test checks that A's `SourceFile`, source text, and evidence identity remain bound to A; B has a different file ID and content. S2 retains the original source spelling and the AST's Python-normalized name `Kelvin`. S3 derives the `Kelvin` symbol from that same unmodified AST. `extract_source_evidence` returns the exact original definition span including its CRLF and trailing CR. K2 verifies the normalized claim against that historical source and the S3 symbol. A wrong-revision citation handoff is rejected, an incorrect asserted name yields `MISMATCH`, and source evidence cannot satisfy the runtime obligation.
+
+The historical test runs a byte-for-byte copy of the existing AST worker from a temporary worker directory. This keeps Windows cache initialization outside the checkout while exercising the same S2 worker code. The test explicitly observes the five cache database filenames under that disposable directory. It does not read their contents. This isolation does not fix the production worker's restricted environment or `src/parsing` working directory.
+
+### Hinglish walkthrough
+
+`_git()` runs only Git metadata and commit commands in the temporary repository; it does not run `thermal.py`. `_handoff()` gives one pinned commit to S1, passes the returned file/text maps unchanged into S2, and passes the original S2 result into S3. It selects the observed `FunctionDef` by its structural `kind`, asks S2 for the exact source span, and creates the K2 citation from that span. The file ID includes the commit, so A and B cannot accidentally share citation identity. The test then builds only the minimal defines relationship from the S3 symbol and gives it to K2. K2 decides support from the historical source plus graph relation; the AST's normalized name alone is not treated as evidence.
+
+The `tree.body[0].name == "Kelvin"` assertion checks Python's NFKC identifier normalization. The source-string assertion still contains `Kelvin`, and the span assertion retains the original line ending bytes as decoded text. `verify_proposition()` returns `SUPPORTED` with the exact historical evidence ID. The wrong-revision check exercises the source contract's snapshot validation. The wrong-name case asserts a mismatch rather than weakening K2. Finally, `validate_recovery_result()` accepts runtime `MISSING` and rejects runtime `SATISFIED` backed by this static source citation.
+
+### Errors, fixes, and verification
+
+The first test run exposed harness mistakes, not product defects: the ingestion API requires `allowed_root` to identify the repository itself; S2 names the node field `kind`; and a cross-revision evidence failure reports “different repository snapshot.” The test was corrected to those actual contracts. A later focused run using the unisolated production worker recreated the exact five-file `%SystemDrive%` cache path in the repository. We verified the path, file inventory, absent reparse points, untracked state, and exclusive access, then removed only those files and empty directories. The final historical test now redirects the worker script's working directory to a pytest temporary directory and asserts the cache there.
+
+Final offline verification used the existing Python 3.11.9 environment with `UV_NO_SYNC=1`, `UV_OFFLINE=1`, `UV_NO_ENV_FILE=1`, and `UV_PYTHON_DOWNLOADS=never`; no dependencies were installed or synchronized.
+
+| Check | Actual result |
+| --- | ---: |
+| Focused historical R6 integration test | 1 passed |
+| Full repository suite with EERE statement/branch coverage | 1,396 passed; 0 failed, skipped, xfailed, or deselected |
+| EERE statement coverage | 2,306/2,311 (99.78%) |
+| EERE branch coverage | 869/878 (98.97%, as reported by the existing baseline convention) |
+| Ruff lint | Passed |
+| Ruff formatting | 55 source/test files passed |
+| Git whitespace check | Passed |
+
+The coverage command warned that `src.evaluation` was never imported; there is no exercised evaluation module in this full test run. EERE coverage was measured and reported for `src.eere`. The full test run also recreated the known cache directory under the production `src/parsing` worker directory. After verifying the same exact five generated files, no reparse points, no tracked files, and exclusive access, those files and their empty directories were removed. The new regression itself confines the worker to pytest's temporary tree. This is not a production correction: Subrat's AST worker environment/working-directory issue remains open and requires his change before the parser side effect can be considered resolved.
+
+### R6 test interview checks
+
+- **How does the test prove historical provenance?** It ingests A after B and a dirty worktree exist, then checks A's commit-bearing file ID and exact source map against A's citation.
+- **Why keep the original AST and source map paired?** S2's AST is derived from the S1 bytes; names may be normalized and structural summaries do not authenticate substituted source.
+- **Does a static definition prove the function ran?** No. The shared recovery validator leaves the runtime obligation `MISSING` and rejects `SATISFIED` from static citation evidence.
+- **Why does the test copy the worker script?** Its current child environment creates a cache below its working directory. A temporary cwd contains that side effect while exercising the unchanged worker implementation; the production issue remains documented separately.
+
+## S2-HF1.5D historical R6 verification on the prepared merge
+
+The approved Windows worker fix `9d259d7979993be152954ee95cb04b408343d478` is in the prepared merge parent `2729411c44089101c25caad59f681b2d9d4f779a`. The EERE merge is still pending approval. Both original R6-related files matched their verified external backup hashes before adaptation.
+
+The historical test now calls the real S2 worker through `parse_snapshot()` and checks that the repository-local `src/parsing/%SystemDrive%` tree is absent. The copied script, worker path override, and five-file cache expectation belonged to the previous worker. A aur B ke pinned commits aur dirty worktree alag checks hi rahe. S2 ka normalized `Kelvin` aur original citation ka `Kelvin` dono verify hue. Exact mixed newline citation, unchanged S2 AST, wrong revision rejection, identifier mismatch, and rejection of static evidence as proof of runtime execution all passed.
+
+| Offline check on Windows with Python 3.11.9 | Passed | Exit |
+| --- | ---: | ---: |
+| Historical R6 | 1 | 0 |
+| AST parser | 123 | 0 |
+| Shared integration | 19 | 0 |
+| Full suite with EERE coverage | 1,412 | 0 |
+| EERE suite with exact coverage totals | 701 | 0 |
+
+EERE covered 2,306/2,311 statements (99.78%) and 869/878 branches (98.97%). The full run completed successfully, but Windows PowerShell could not decode its coverage JSON. The EERE-only run reported the exact totals through Python's JSON reader. Ruff lint, formatting (55 files), and staged and working-tree whitespace checks passed. No repository cache appeared. All six pre-existing temporary worker directories remained, and no new directories were left over. The three staged incoming paths retained their original blob IDs. The R6 test and this log remain outside the index.
