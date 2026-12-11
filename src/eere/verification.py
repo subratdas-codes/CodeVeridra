@@ -3,10 +3,12 @@
 import ast
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from uuid import UUID
 
+from src.eere import diagnostic_types as dt
+from src.eere.diagnostic_types import DiagnosticReason as R
 from src.schemas.code import CodeSymbol, SymbolKind
 from src.schemas.evidence import SourceEvidence
 from src.schemas.generation import GeneratedAnswer, UserQuery, validate_answer
@@ -147,6 +149,10 @@ class PropositionJudgment:
     supporting_ids: tuple[SourceID, ...] = ()
     # Ordered graph alternatives, including identical same-line occurrences.
     occurrences: tuple[Binding, ...] = ()
+    diagnostics: tuple[dt.DiagnosticFact, ...] = field(
+        default=(), compare=False, kw_only=True
+    )
+    scope: dt.Scope | None = field(default=None, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -225,43 +231,141 @@ def _owner_matches(owner, owner_id, file_id, symbols):
     )
 
 
+def _occurrence_gap(reason, site, spellings, edges):
+    return dt.OccurrenceGap(
+        reason=reason,
+        site=site,
+        source_spellings=tuple(spellings),
+        graph_candidates=tuple(
+            dt.OccurrenceCandidate(
+                site=edge.site,
+                spelling=edge.target_text,
+                resolution=edge.resolution,
+                target_id=edge.target_id,
+                candidate_ids=tuple(edge.candidate_ids),
+            )
+            for edge in edges
+        ),
+    )
+
+
+def _open_binding(edge):
+    return dt.OpenBinding(
+        site=edge.site,
+        resolution=edge.resolution,
+        candidate_ids=tuple(edge.candidate_ids),
+    )
+
+
+def _target_difference(prop, observed_id, observed_name, observed_site):
+    return dt.TargetMismatch(
+        site=prop.site,
+        asserted_id=prop.claimed_symbol_id,
+        asserted_name=prop.claimed_qualified_name,
+        observed_id=observed_id,
+        observed_name=observed_name,
+        observed_site=observed_site,
+    )
+
+
 def _definition(judgment, prop, edges, declarations, symbols, supporting_ids):
     entry = declarations.get(prop.site.start_line)
     if entry is None:
-        return replace(judgment, reason="Cited site has no Python declaration header.")
+        return replace(
+            judgment,
+            reason="Cited site has no Python declaration header.",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.MISSING_DEFINITION,
+                    site=prop.site,
+                    construct_kind="declaration_header",
+                ),
+            ),
+        )
     owner, declaration = entry
     if not declaration.name_on_first_line:
         return replace(
             judgment,
             reason="Declaration name is outside the supported single-line header prefix.",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.UNSUPPORTED_SYNTAX,
+                    site=prop.site,
+                    construct_kind="continued_header",
+                ),
+            ),
         )
     if not _owner_matches(owner, prop.owner_id, prop.site.file_id, symbols):
-        return replace(judgment, reason="Declaration has a different lexical owner.")
+        return replace(
+            judgment,
+            reason="Declaration has a different lexical owner.",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.GRAPH_SOURCE_DISAGREEMENT,
+                    site=prop.site,
+                    construct_kind="declaration_owner",
+                ),
+            ),
+        )
     symbol = symbols[prop.claimed_symbol_id]
-    if (
-        symbol.location.file_id != prop.site.file_id
-        or not declaration.matches(symbol)
-        or declaration.name != prop.claimed_qualified_name
-    ):
+    same_definition = (
+        symbol.location.file_id == prop.site.file_id and declaration.matches(symbol)
+    )
+    if not same_definition or declaration.name != prop.claimed_qualified_name:
         return replace(
             judgment,
             decision=Decision.MISMATCH,
             reason="Cited declaration differs from the claimed symbol.",
+            diagnostics=(
+                _target_difference(
+                    prop,
+                    symbol.symbol_id if same_definition else None,
+                    declaration.name,
+                    SourceLocation(
+                        file_id=prop.site.file_id,
+                        start_line=declaration.start,
+                        end_line=declaration.end,
+                    ),
+                ),
+            ),
         )
     if len(edges) != 1:
         return replace(
             judgment,
             decision=Decision.AMBIGUOUS if edges else Decision.INSUFFICIENT,
             reason="Expected one defines relationship at the declaration.",
+            diagnostics=(
+                _occurrence_gap(
+                    R.AMBIGUOUS_OCCURRENCE, prop.site, (declaration.name,), edges
+                )
+                if edges
+                else dt.SourceGap(
+                    reason=R.MISSING_DEFINES_EDGE,
+                    site=prop.site,
+                    construct_kind="defines",
+                ),
+            ),
         )
     edge = edges[0]
     if edge.resolution != Resolution.RESOLVED:
-        return replace(judgment, reason="Definition binding is open.")
+        return replace(
+            judgment,
+            reason="Definition binding is open.",
+            diagnostics=(_open_binding(edge),),
+        )
     if edge.target_id != symbol.symbol_id:
         return replace(
             judgment,
             decision=Decision.MISMATCH,
             reason="Defines edge identifies another symbol.",
+            diagnostics=(
+                _target_difference(
+                    prop,
+                    edge.target_id,
+                    symbols[edge.target_id].qualified_name,
+                    symbols[edge.target_id].location,
+                ),
+            ),
         )
     return replace(
         judgment,
@@ -284,10 +388,19 @@ def _call(judgment, prop, edges, calls, symbols, supporting_ids, syntax_for):
             judgment,
             decision=Decision.AMBIGUOUS,
             reason="Line-level evidence cannot isolate one call occurrence.",
+            diagnostics=(
+                _occurrence_gap(R.AMBIGUOUS_OCCURRENCE, prop.site, spellings, edges),
+            ),
         )
     if not spellings or not edges or spellings[0] != edges[0].target_text:
         return replace(
-            judgment, reason="Cited call and graph occurrence do not uniquely agree."
+            judgment,
+            reason="Cited call and graph occurrence do not uniquely agree.",
+            diagnostics=(
+                _occurrence_gap(
+                    R.GRAPH_SOURCE_DISAGREEMENT, prop.site, spellings, edges
+                ),
+            ),
         )
     edge = edges[0]
     if edge.resolution != Resolution.RESOLVED:
@@ -300,13 +413,22 @@ def _call(judgment, prop, edges, calls, symbols, supporting_ids, syntax_for):
             judgment,
             decision=decision,
             reason=f"Call binding is {edge.resolution.value}.",
+            diagnostics=(_open_binding(edge),),
         )
     symbol = symbols[edge.target_id]
-    declarations, _ = syntax_for(symbol.location.file_id)
+    declarations, _ = syntax_for(symbol.location)
     entry = declarations.get(symbol.location.start_line)
     if entry is None or not entry[1].matches(symbol):
         return replace(
-            judgment, reason="Resolved symbol declaration cannot be corroborated."
+            judgment,
+            reason="Resolved symbol declaration cannot be corroborated.",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.MISSING_DEFINITION,
+                    site=symbol.location,
+                    construct_kind="resolved_target",
+                ),
+            ),
         )
     if (
         symbol.symbol_id != prop.claimed_symbol_id
@@ -316,6 +438,11 @@ def _call(judgment, prop, edges, calls, symbols, supporting_ids, syntax_for):
             judgment,
             decision=Decision.MISMATCH,
             reason="Resolved call target differs from the claimed symbol.",
+            diagnostics=(
+                _target_difference(
+                    prop, symbol.symbol_id, symbol.qualified_name, symbol.location
+                ),
+            ),
         )
     return replace(
         judgment,
@@ -411,14 +538,20 @@ def verify_proposition(
         tuple(associations),
         Decision.INSUFFICIENT,
         "No claim-obligation association.",
+        scope=dt.Scope(
+            query_id=query.query_id, revision=query.revision, answer_id=trace.answer_id
+        ),
     )
     if not associations:
-        return judgment
+        return replace(
+            judgment, diagnostics=(dt.AssociationGap(reason=R.MISSING_ASSOCIATION),)
+        )
     if len(associations) != 1:
         return replace(
             judgment,
             decision=Decision.AMBIGUOUS,
             reason="Multiple candidate associations.",
+            diagnostics=(dt.AssociationGap(reason=R.AMBIGUOUS_ASSOCIATION),),
         )
     prop = associations[0]
     site = prop.site
@@ -432,8 +565,31 @@ def verify_proposition(
         and span.evidence.location.end_line >= end
     )
     if not supporting_ids:
+        required = SourceLocation(
+            file_id=site.file_id, start_line=site.start_line, end_line=end
+        )
+        code = R.MISSING_CITATION
+        if trace.citations:
+            overlaps = any(
+                span.file.file_id == site.file_id
+                and span.evidence.location.start_line <= end
+                and span.evidence.location.end_line >= site.start_line
+                for span in trace.citations
+            )
+            code = R.INSUFFICIENT_SPAN if overlaps else R.IRRELEVANT_CITATION
         return replace(
-            judgment, reason="Claim lacks a citation covering the associated site."
+            judgment,
+            reason="Claim lacks a citation covering the associated site.",
+            diagnostics=(
+                dt.CitationGap(
+                    reason=code,
+                    site=site,
+                    required=required,
+                    evidence_ids=tuple(
+                        span.evidence.evidence_id for span in trace.citations
+                    ),
+                ),
+            ),
         )
     edges = tuple(
         edge
@@ -468,16 +624,21 @@ def verify_proposition(
     )
     cache = {}
 
-    def syntax_for(file_id):
+    inspected_site = site
+
+    def syntax_for(location):
+        nonlocal inspected_site
+        inspected_site = location
+        file_id = location.file_id
         if file_id not in cache:
             source = files[file_id]
             if not source.path.endswith(".py"):
-                raise _SyntaxUnavailable(
+                raise _LanguageUnavailable(
                     "Unsupported source language for Python syntax review."
                 )
             text = source_texts.get(file_id)
             if text is None:
-                raise _SyntaxUnavailable("Source text unavailable for syntax review.")
+                raise _TextUnavailable("Source text unavailable for syntax review.")
             if source.line_count:
                 full = SourceLocation(
                     file_id=file_id, start_line=1, end_line=source.line_count
@@ -489,15 +650,33 @@ def verify_proposition(
         return cache[file_id]
 
     try:
-        declarations, calls = syntax_for(site.file_id)
+        declarations, calls = syntax_for(site)
         if relation == RelationKind.DEFINES:
             return _definition(
                 judgment, prop, edges, declarations, symbols, supporting_ids
             )
         return _call(judgment, prop, edges, calls, symbols, supporting_ids, syntax_for)
     except (_SyntaxUnavailable, RecursionError) as exc:
-        return replace(judgment, reason=f"Cannot inspect source syntax: {exc}")
+        return replace(
+            judgment,
+            reason=f"Cannot inspect source syntax: {exc}",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=getattr(exc, "code", R.UNSUPPORTED_SYNTAX),
+                    site=inspected_site,
+                    construct_kind=str(exc) or "python",
+                ),
+            ),
+        )
 
 
 class _SyntaxUnavailable(Exception):
     """Review lacks parseable Python context."""
+
+
+class _LanguageUnavailable(_SyntaxUnavailable):
+    code = R.UNSUPPORTED_LANGUAGE
+
+
+class _TextUnavailable(_SyntaxUnavailable):
+    code = R.SOURCE_TEXT_MISSING

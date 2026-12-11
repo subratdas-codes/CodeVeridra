@@ -507,3 +507,460 @@ Subrat ke published S1 commit `d7eb0d30169a69aad9168378371e72471a7d5647` ki prio
 - **Kamlesh ke liye cross-question:** Do identical “send” substrings ek claim mein alag calls refer karte hain. Character range aur ordinal kaunsa ambiguity solve karte hain, aur actual source occurrence uniquely establish karne ke liye phir bhi kaunsa evidence chahiye?
 
 Local commit inventory: `src/eere/verification.py`, `src/eere/guards.py`, `src/eere/review.py`, `tests/eere/test_verification.py`, `tests/eere/test_symbol_verification.py`, `tests/eere/test_guards.py`, `tests/eere/test_review.py`, `docs/members/KAMLESH_DEV_LOG.md`. Proposed message: `feat(eere): verify claim-local evidence and aggregate proposition reviews`. Separate local commit approval pending. GitHub push K8 tak deferred hai. Known PROJECT_MEMORY.md formatting issue unrelated hai; src/tests formatting check ka result upar diya hai.
+
+## 10 December 2026 · K3.1 correction and stabilization review
+
+Branch `feature/eere-evaluation`, HEAD and stable K2 checkpoint `ce211b309fc257ced36d1086db297283c2507f0e`. Pehle working tree mein 5 tracked edits aur 3 new files the. Full pytest run mein 642 pass aur 9 fail hue. Saare failures `tests/eere/test_diagnosis.py` mein the. K2 snapshot mein 599 repository cases, unmein 261 EERE aur 19 shared integration cases the. Correction approval sirf K3.1 ke liye mila.
+
+### Public API ka break kaise hua
+
+K2 ke frozen dataclasses `PropositionJudgment` aur `GuardJudgment` the. Example: `leaf = verify_guard(**data)` ke baad caller seedha `leaf.supporting_ids` padhta tha. OpenCode ne har return ko pair bana diya. Python tuple par judgment ke attributes nahi milte. Us change ko chalane ke liye review router mein `leaf, _ = verifier(...)` aur K2 tests mein unpacking ya `[0]` add hua. Aisa test sirf badla hua calling convention exercise karta hai. Return contract restore karne ke baad original router aur dono test files ka Git diff checkpoint se khaali hai. K2 callers ka behavior ab original tests khud exercise karte hain.
+
+Broken implementation ke extractor alag judgment/detail arrays lete the. `zip` unequal lengths ko silently truncate kar sakta tha. Empty detail par fake zero-line site banane ka path tha. Guard difference mein readable text use ho raha tha. Availability extractor successful source reread par AUTHENTICATED likhta tha, runtime supporting IDs ko job evidence maan sakta tha aur missing observations ki assessment khud karta tha. Report builder error strings ke saath successful object return kar sakta tha. Earlier verification ke against independently repeatable evidence: failures neeche hain, old callers edit hue the, aur provenance test DECLARED aur AUTHENTICATED dono accept karta tha. Kisi unseen OpenCode report ke commands ya counts assume nahi kiye.
+
+### Nau failures ka audit
+
+Line references is table mein pre-correction working copy ke hain. Pytest ka actual exception, test ka intended behavior aur uski current regression protection ek saath diye hain.
+
+| Original test | Expected aur actual | Root cause aur ownership | Correction aur regression |
+| --- | --- | --- | --- |
+| `test_extract_proposition_diagnostic_facts_missing_citation` | Line 545 par 1 missing-citation fact expected, list length 0. | Setup mein associations aur required lines dono empty. Extractor ka `not supporting_citation_ids and required_lines` false. Association absent ho to required site established nahi thi. | Real call-target fixture, associated site aur zero claim citations se verifier chalta hai. Ek typed gap, exact site, empty evidence IDs aur wording change ke baad same fact assert hote hain. Association hataane par distinct association gap bhi check hota hai. |
+| `test_extract_guard_diagnostic_facts_guard_evidence_missing` | Line 804 par at least 1 gap expected, mile 0. | Setup ne line 2 required aur covered dono likhi. Comment data se disagree karta tha. | Real synthetic file mein ek citation hata kar outer, middle, inner aur call-site cases chalaye. Har case exact missing line aur position check karta hai. |
+| `test_extract_availability_facts_obligation_not_assessed` | Line 1035 par 2 obligation records expected, count 1. | Extractor ka runtime branch sirf runtime_record emit karta tha. Test ki two-record expectation bhi later automatic assessment maangti thi. | Automatic extractor defer hua. Valid obligation with empty judgment and observation inventories validate hota hai. Test explicit `None` result check karta hai, isliye report generate karne ki regression bhi pakadta hai. |
+| `test_generate_diagnostic_report_validation_error_on_mismatch` | Line 1144 par expected ValueError raise nahi hua. | Validator ko IDs milti thi par usne unhe compare nahi kiya. Index upper bound aur duplicate IDs hi check hue. | Validation shared answer/query linkage aur reconstructed traces use karti hai. Wrong query with a genuine versioned answer raises. Wrong revision, answer, claim and scope cases alag hain. |
+| `test_verify_proposition_returns_tuple` | Trace banana tha. Verification line 65 par fixture function iterate karte waqt TypeError. | Test ne local generated value ke badle module-level pytest fixture definition pass ki. Question guard/runtime ka tha aur definition select karne ka fallback bhi galat tha. Tuple expectation unauthorized API thi. | `test_verify_proposition_returns_judgment` mein pytest `symbol_data` inject karta hai. Real call-target verifier se exact class aur supported decision assert hote hain. Definition cases alag se live entry point par exercise hote hain. |
+| `test_verify_guard_returns_tuple` | Wahi TypeError, verifier tak execution nahi pahuncha. | Generated local obligations unused the, `obligations_fixture` injected value nahi tha. | `guard_data` function-scoped fixture se original guard return type aur real supported guard check hote hain. |
+| `test_k2_proposition_judgment_fields_preserved` | Fields check karne se pehle wahi TypeError. | Fixture definition pass hui. Uske baad definition-kind lookup bhi supplied question par fail hota. | Parameterized K2 field regression symbolic case chalata hai. Answer, claim, obligation, association, supporting IDs aur occurrence target ki values compare hoti hain. |
+| `test_k2_guard_judgment_fields_preserved` | Fields check karne se pehle wahi TypeError. | Wahi missing injection. Unpacking aur `hasattr` actual values ki preservation verify nahi karte the. | Usi parameterized regression ka guard case independent fresh fixture banata hai, original ordered citation IDs aur judgment equality check karta hai. |
+| `test_static_evidence_not_runtime_proof` | Line 1495 par `"job" in "unknown"` false. | Extractor ne missing anchor ko literal unknown scope diya. Source anchor, line number aur “last job” se concrete run identity establish nahi hoti. String mein “job” khojna semantic test nahi tha. | Positive aur negative execution assertions dono ko real guard verifier mein citations milti hain. Dono open rehti hain, supporting IDs empty aur ek runtime-record-missing fact hota hai. Separate tests wrong job, absent catalog entry aur file-as-run reject karte hain. |
+
+### Data ka safar aur file boundaries
+
+1. K1 query aur pinned snapshot se obligations deta hai. K2.1 versioned answer ki har claim aur uski apni ordered citations ka trace banata hai. K2.2/K2.3 site, owner, syntax, graph aur claim-local coverage ke existing checks chalate hain.
+2. Jis return branch par decision milta hai, wahi branch typed detail banati hai. Judgment mein `diagnostics` immutable tuple aur `scope` optional keyword-only field hai. Default empty tuple aur None purane constructors ko chalate hain. `compare=False` se additional metadata purani equality/hash comparison mein nahi aata. New K3 handoff ko verifier-produced scope chahiye. Old manually constructed record ko authenticated ya scoped maan lene ka shortcut nahi hai.
+3. `diagnostic_types.py` Pydantic aur shared value types par depend karta hai. Verification us module ko import karta hai, guards verification helpers aur types import karta hai. `diagnosis.py` in dono ke public result records consume karta hai. Leaf verifier validator module ko import nahi karta. K2.4 ka router original judgment ko store karta hai, isliye detail naturally usi leaf par available hai.
+4. `validate_diagnostic_inputs` supplied inputs check karta hai aur success par None return karta hai. Report generation, gap prioritization, availability search, final availability decision aur recovery lifecycle ka koi entry point yahan nahi hai. K3.2–K3.4 aur K4 deferred hain.
+
+**Hand-worked example.** Lines 1, 2, 3 par nested `if a`, `if b`, `if c` hain. Line 4 par `send()` hai. Claim ne 1, 3, 4 cite kiya. K2 call ko locate karta hai, graph aur source ke three conditions milte hain, claimed conditions bhi same hain. Header 2 minus covered lines se sirf 2 bachta hai. K2 readable reason missing middle guard batata hai. Fact mein position MIDDLE, condition ki versioned location aur missing lines (2,) milti hain. Wahi source “kal job mein send chala” ke liye actual event record supply nahi karta. Approval policy aur payment receipt ki tarah, source aur execution observation alag sawaalon ka jawab dete hain.
+
+### Implementation walkthrough, source lines ke saath
+
+Neeche line numbers stabilization working tree ke hain. Ek multi-line Python expression ko uske poore statement ke saath padhein.
+
+| `diagnostic_types.py` | Line ka kaam |
+| --- | --- |
+| 14–62, 65–69 | Har enum member ka explicit string value storage aur replay ki vocabulary hai. Purane codes preserve hue. Reserved codes, jaise runtime_record_unavailable, apne aap emit nahi hote. Guard position mein outer/middle/inner/call_site alag hain. |
+| 72–81 | Frozen record assignment reject karta hai, strict types aur forbidden extras malformed payload rokate hain. Scope ki teen lines query ID, full revision aur answer version rakhti hain. |
+| 84–103 | AssociationGap ko site ki zaroorat nahi. SiteFact versioned source location rakhta hai. CitationGap ka reason teen allowed codes mein se ek, required inclusive range aur original citation IDs tuple hai. |
+| 105–117 | Pehla comparison missing-citation aur empty IDs ko jodta hai. Doosra required file aur range ko associated site ke andar check karta hai. Fail ho to ValueError. Valid model return hota hai. |
+| 120–142 | TargetMismatch mein asserted ID/name aur observed ID/name/location alag hain. Observed ID unknown ho sakti hai. OpenBinding uncertain/unresolved enum aur ordered candidate IDs leta hai. Candidate presence aur uniqueness resolution se match honi chahiye. |
+| 145–169 | Har graph alternative apni site, spelling, resolution, target aur candidates carry karta hai. Resolved edge ko single target, uncertain edge ko distinct candidates chahiye. OccurrenceGap mein source spellings aur graph alternatives ke ordered tuples duplicate occurrences bachate hain. |
+| 171–191 | SourceGap missing declaration, edge, source, unsupported syntax/language jaise allowed reasons ke saath construct detail rakhta hai. GuardGap nonempty one-based missing lines, position aur source site rakhta hai. |
+| 193–220 | Asserted aur observed conditions mein expression, polarity aur exact location survive karti hai. Difference literal polarity/order/omission/graph disagreement ko encode karta hai. Validator omission positions aur reason-code combination check karta hai. |
+| 223–251 | MissingRuntime mein source association ki site hai. Is record mein koi invented run ID nahi hai. Union allowed fact shapes define karta hai. Observation aur provenance independent enums hain. |
+| 254–268 | RuntimeResource mein explicit producer, run ID aur record ID chahiye. ObservationReference expected answer scope se inherit karta hai, obligation, resource aur provenance reference ko saath bind karta hai. |
+| 270–293 | AvailabilityFact supplied observation, provenance, inventory completeness aur optional limitation record karta hai. Incomplete inventory ya limited search ko unavailable assertion ka basis banana reject hota hai. Independent authentication contract absent hone par AUTHENTICATED label reject hota hai. |
+
+| `verification.py` | Line ka kaam |
+| --- | --- |
+| 142–155 | Original dataclass slots ke baad optional keyword-only fields aati hain. Positional caller aur original verdict fields ka order preserve hai. |
+| 234–250 | Site aur source spellings record karo. Har matching edge se immutable OccurrenceCandidate banao. Tuple comprehension input order aur multiplicity preserve karti hai. |
+| 252–269 | Open binding mein actual resolution/candidates copy karo. Target difference mein claim ka ID/name ek side aur established observation doosri side rakho. |
+| 271–309 | Declaration entry absent ho to missing definition. Continued header unsupported hai. Owner mismatch graph/source disagreement hai. Har return existing readable reason bhi rakhta hai. |
+| 310–331 | File aur declaration identity ek baar compare hoti hai. Body/header mismatch ya wrong claimed name par actual observed declaration name aur range capture hote hain. Symbol ID tabhi attach hoti hai jab inspected declaration se corroborated ho. |
+| 332–377 | Defines-edge count zero ho to missing edge, multiple ho to ordered ambiguous alternatives. One open edge se exact resolution milta hai. Different resolved target par us symbol ki identity milti hai. Agreement par original supporting IDs return hote hain. |
+| 378–420 | Owner/site/spelling se source occurrences chuno. Multiple matches aur source/graph disagreement ko distinct codes milte hain. Unique unresolved edge par uncertainty aur candidate IDs preserve hote hain. |
+| 421–454 | Resolved target ka source declaration corroborate karo. Missing definition aur actual target mismatch ke separate branches hain. Success original support return karta hai. |
+| 507–555 | Shared contract checks ke baad base judgment ko query/revision/answer scope milta hai. Zero ya multiple associations ko site guess kiye bina fact milta hai. |
+| 556–593 | Definition ko header start chahiye. Call ko poora call span chahiye. Koi single citation sufficient nahi ho to zero citations, no overlap aur partial overlap alag hote hain. Claim-local evidence IDs original order mein copy hote hain. |
+| 594–627 | K2 ke relation/owner/site/spelling filters same candidate batch chunte hain. Original Binding tuple judgment par rehta hai. Local cache ek verification call ke liye hai. |
+| 629–652 | Loader ko inspected location do, file ID lo. Unsupported language aur missing text ke alag exception types hain. Pinned text ke existing line-count/read checks aur AST cache use hote hain. |
+| 653–682 | Defines ya call ki normal K2 branch chalao. Syntax inspection exception par original readable message aur typed code/inspected site dono emit karo. Human-readable message mein substring search nahi hoti. |
+
+| `guards.py` | Line ka kaam |
+| --- | --- |
+| 52–64 | GuardJudgment ke existing fields ke baad wahi optional immutable diagnostics aur scope. |
+| 106–136 | Existing token walk condition ka original expression aur header ki physical lines nikalta hai. False branch par actual elif/else token ki line save hoti hai. Header, required lines aur transition line ek saath return hote hain. |
+| 163–190 | Lexical index se position banti hai. Same expression/location aur opposite branch polarity hoti hai. Unrelated condition ke baad omission scan aata hai. Saare omitted indices ek baar collect hote hain. Pehle omitted guard ka readable reason aur sabki typed positions preserve hoti hain. Last case order/multiplicity hai. |
+| 191–245 | K2 boundary checks aur association validation pehle chalte hain. Missing/ambiguous association ka separate fact hai. Runtime branch authentic record absent hone ki baat karti hai, job identity assign nahi karti. |
+| 246–277 | Isi file ke cited lines ka union aur required call lines compare hote hain. Missing call lines sorted immutable tuple banti hain. Saath hi exact citation gap aur cited IDs milte hain. |
+| 278–357 | Existing AST ancestry aur graph selection se source/graph occurrence counts milte hain. Ambiguity mein alternatives preserve hote hain. Disagreement aur unsupported enclosing construct ki branches alag hain. |
+| 358–382 | Parse/token error par unsupported fact. Valid chain mein pehle graph ki conditions source se compare hoti hain. Graph disagreement mein dono condition sequences milti hain. |
+| 383–406 | Reviewed assertion actual chain se compare hota hai. Correct reason and typed difference same comparison se milte hain. Empty actual chain ka separate code hai. |
+| 407–438 | Har condition ke required lines mein se covered lines hatao. Header gaps aur transition gap ko alag records do. Outermost-first traversal aur ascending missing lines deterministic order dete hain. K2 reason sab missing lines ko pehle ki tarah dikhata hai. |
+| 439–end | Complete chain par contributing citation IDs claim order mein return hote hain. Supported leaf ka diagnostics tuple empty hai. |
+
+| `diagnosis.py` | Validation ko line-by-line padhein |
+| --- | --- |
+| 29, 31–36 | Ek baar TypeAdapter banao. Site ko shared SourceLocation se dobara validate karo. File index se source uthao. File missing/stale ho to reject. Inclusive range file bounds mein check karo. |
+| 39–50 | Pehle K2 record type, phir query/revision/answer scope check. Claim index integer aur nonnegative hona chahiye. Obligation ID ko explicit input map mein resolve karo. |
+| 51–64 | Obligation kind correct verifier family decide karta hai. Claim ke ordered citation IDs nikalo. Har supporting ID isi claim mein hona chahiye. Har association ka type, answer, claim index, obligation, fragment aur site existing K2 helper se check hote hain. |
+| 65–77 | Decision enum check karo. Supported claim ko support IDs chahiye aur uspar gap fact contradictory hai. Occurrence sites validate karo. Mutable diagnostics reject karo. Open leaf ko decision-point fact chahiye. |
+| 78–87 | Har raw object ka fact type check karo. Strict union validator details recheck karta hai. Site aur required range ko snapshot mein resolve karo. CitationGap mein ID tuple exactly claim ke citation order se milna chahiye. |
+| 88–100 | Har occurrence candidate ki site, observed target ki site, asserted/observed condition locations aur maximum missing guard line check hote hain. Invalid reference par handoff fail hota hai. |
+| 101–108 | Association gap runtime ya static dono par possible hai. Baaki runtime obligation par runtime detail chahiye. Symbolic obligation par guard assertion aur guard obligation par resolved target mismatch reject hote hain. |
+| 111–125 | Signature mein query aur answer positional hain. Baaki inputs named hain. Observations, references aur run catalog absent ho sakte hain. Validator ka return type None hai. |
+| 126–135 | Shared model se transported query aur obligations reconstruct karo. Scope construct karo. UUID dictionary banao. Length shrink ho to duplicate obligation tha. |
+| 136–146 | Har file ka derived ID, full revision aur mapping key check karo. Har evidence record ka identity check aur pinned span read shared validators karte hain. |
+| 147–158 | K2.1 ko supplied answer do. Supplied traces ko complete reconstructed ordered traces se compare karo. Isi se altered answer version, claim text, missing claims, swapped citations aur stale spans pakde jaate hain. Phir har supplied judgment validate karo. |
+| 160–167 | Optional producer-supplied runtime catalog padho. Har key ko known runtime obligation hona chahiye. Opaque producer/run/record tuple hi permitted resource hai. |
+| 169–191 | Har provenance reference ka scope check karo. Obligation resolve karo. Runtime record expected catalog entry se match hota hai. Static evidence ID supplied evidence map mein resolve hoti hai. Duplicate reference key reject karo. |
+| 193–end | Har declared/inferred observation ko revalidate karo. Referenced record ki same identities lazmi hain. Same scoped resource par contradictory observations raise karti hain. Empty input par loop zero times chalta hai. Search, report ya recovery construction nahi hoti. |
+
+**Tests ka data flow.** Focused file mein stable enum values aur return contracts se shuru karte hain. Symbolic, guard aur runtime fixtures actual K1/K2 entry points use karte hain. Each pytest case fresh Fixture, graph maps, answer aur traces leta hai. Parametrization mein input ka ek dimension badalta hai, jaise polarity ya missing line. Handoff tests mein valid envelope se ek ID/span/scope badal kar rejection assert hota hai. Immutable facts aur nested collections ke mutation tests actual exceptions check karte hain. Last regression recovery constructors ko fail-on-call doubles se replace karta hai, phir valid open handoff process karta hai.
+
+**Python concepts.** `dataclasses.replace` existing frozen leaf ki nayi value banata hai. Keyword-only defaults purani constructor calls ko compatible rakhte hain. `Literal` allowed detail/reason pairs ko constrain karta hai. `StrEnum` stable serializable names deta hai. Pydantic ke strict validators runtime payload check karte hain. `model_copy(update=...)` validation bypass kar sakta hai, isliye input boundary par revalidation zaroori hai. Frozen object ke andar Python list phir bhi mutable ho sakti hai, isliye ordered diagnostic collections tuples hain. Set line coverage ke liye hai. Display/evidence ordering ke liye producer order aur explicitly sorted line numbers use hote hain. Pytest fixture parameter value inject karta hai. Module-level identifier fixture function ko refer kar sakta hai.
+
+**Cost.** Ek rejected symbol citation ke liye C claim-local citations ko extra overlap scan aur O(C) ID copy lagti hai. E selected graph occurrences ke saath K candidate IDs ki immutable copy O(E + K) time/space hai. Header gap ke m missing lines sort karne ka cost O(m log m) aur output O(m) hai. G actual aur A asserted guards compare karne ka worst-case membership cost O(GA) hai. K2 ka AST parsing, tokenization, parent map aur graph validation iske alawa hai. Handoff mein file, obligation, evidence, reference aur observation maps ka indexing average linear hai. Support membership tuple mein check hoti hai, isliye S support IDs aur C claim citations ke liye worst case O(SC) hai. Complete trace comparison reconstructed text aur ordered references ke size ke proportional hai. Shared span reader selected file ko line-by-line materialize karta hai, isliye same file ke multiple span validations ka repeated read cost alag se jodna hota hai. Peak extra memory mein reconstructed traces, one materialized file, indices, validation copies aur diagnostic tuples aate hain. Latency ya real-repository throughput benchmark nahi chalaya.
+
+### Offline verification
+
+Python 3.11.9, repository-local `.\.venv\Scripts\python.exe`. Windows Store base interpreter sandbox ke andar launch nahi hua tha. Existing interpreter ko approved access se chalaya. Verification shells mein UV_NO_SYNC=1, UV_OFFLINE=1, UV_NO_ENV_FILE=1, UV_PYTHON_DOWNLOADS=never use hue. Dependencies install/sync nahi hui. Project pytest pythonpath "." hai, imports `src.eere` use karte hain. Coverage invocation `-m pytest -q tests/eere --cov=src.eere --cov-branch --cov-report=term-missing` thi, saath mein separate coverage JSON temporary directory mein likha. Percentages JSON ke covered aur possible counts se nikle. PowerShell ConvertFrom-Json empty-key coverage entries par fail hua, isliye Python standard library JSON reader se wahi report padhi.
+
+| Run on corrected working tree | Passed | Failed | Skipped | Xfailed | Deselected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Focused `tests/eere/test_diagnosis.py` | 68 | 0 | 0 | 0 | 0 |
+| Original K2 verification, symbol verification, guards and review files | 179 | 0 | 0 | 0 | 0 |
+| All five EERE test files present at K2, including K1 obligations | 261 | 0 | 0 | 0 | 0 |
+| All repository test files tracked at K2 (explicit paths from git ls-tree) | 599 | 0 | 0 | 0 | 0 |
+| Shared `tests/integration/test_shared_contracts.py` | 19 | 0 | 0 | 0 | 0 |
+| Current `tests/eere` with branch coverage | 329 | 0 | 0 | 0 | 0 |
+| Current full repository, unfiltered `-m pytest -q` | 667 | 0 | 0 | 0 | 0 |
+
+Har row ka population overlap karta hai. Full suite ka total 667 hai. K2 ke saare 599 original cases ab bhi pass hain. Broken K3.1 ke 52 added cases mein tuple/report/classification assumptions thi. Corrected focused suite 68 cases ka hai. Assertion ka replacement upar individual rows mein documented hai. Test count ka difference apne aap correctness establish nahi karta.
+
+| EERE module | Statements hit/possible | Statement coverage | Branches hit/possible | Branch coverage |
+| --- | ---: | ---: | ---: | ---: |
+| __init__.py | 0/0 | n/a | 0/0 | n/a |
+| diagnosis.py | 103/128 | 80.47% | 69/98 | 70.41% |
+| diagnostic_types.py | 141/145 | 97.24% | 12/16 | 75.00% |
+| guards.py | 185/189 | 97.88% | 72/76 | 94.74% |
+| obligations.py | 102/102 | 100.00% | 44/44 | 100.00% |
+| review.py | 227/227 | 100.00% | 74/74 | 100.00% |
+| verification.py | 265/268 | 98.88% | 98/102 | 96.08% |
+| Total | 1023/1059 | 96.60% | 369/410 | 90.00% |
+
+K2 record 99.06% statements aur 97.26% branches tha. Current difference −2.46 aur −7.26 percentage points hai. Package mein ab do diagnostic modules aur additional defensive paths hain.
+
+**Uncovered-path review.** Diagnosis mein 25 missing statements aur 29 missing branch outcomes hain. Examples: malformed direct Python record type, wrong verifier-family pairing, supported leaf with contradictory gaps, wrong fact class, candidate/observed target/condition sites visited by the validator, some misindexed inputs, unknown reference obligation aur duplicate provenance reference. Producers ke direct tests candidate/target facts exercise karte hain, par validator mein har variant ka round trip measured nahi hai. Diagnostic types ki four missed raises required range outside site, malformed open-binding candidate list, resolved candidate with invalid target, invalid alternatives se related hain. Guards ki four missed statements token trivia aur declaration-header/if-test ancestry paths hain. Verification mein misindexed file, misindexed graph node aur unknown associated owner/symbol rejection uncovered hain, aur empty source-file loader ki branch bhi. Obligations aur review ke saare measured statements/branches execute hue. Coverage exclusions add nahi kiye.
+
+**Tooling aur Git.** Pehle Ruff ne four exception-type diagnostics, unsorted guard imports, test dictionary construction aur two unused unpacked names report kiye. Type mismatch par TypeError use hua, value mismatch par ValueError. Imports, dictionary literal aur unused names correct karne ke baad `ruff check src tests` pass hua. `ruff format --check src tests` mein 43 files formatted thi. Git whitespace check tracked diff aur teen new files par kiya. Stable checkpoint se review.py, test_guards.py aur test_symbol_verification.py ka diff empty hai. Shared schemas/integration fixtures ka bhi diff empty hai.
+
+| Git status | Exact path |
+| --- | --- |
+| Modified | `docs/members/KAMLESH_DEV_LOG.md` |
+| Modified | `src/eere/guards.py` |
+| Modified | `src/eere/verification.py` |
+| Untracked | `src/eere/diagnosis.py` |
+| Untracked | `src/eere/diagnostic_types.py` |
+| Untracked | `tests/eere/test_diagnosis.py` |
+
+### Limitations, S1 handoff aur interview
+
+Ye verification synthetic in-memory sources aur graph handoffs ki hai. Earlier S1 notes above remain applicable: pinned repo/commit/path, exact decoded lines, discovery/content skip reasons aur S1 ke plain ValueError paths ab bhi integration dependencies hain. Subrat ke S1 commit se real ingestion-to-EERE execution verify nahi hua. Producer-supplied metadata ek reference ko traceable bana sakta hai. Independent authenticity, real run identity, proof of event/non-event aur all-sources completeness ke liye upstream contracts/data chahiye. K2 ka Python-only lexical scope, ambiguous same-line occurrences, graph conventions aur Dinesh ke claim-local citations/versioned answers ab bhi applicable hain.
+
+- **Q. Ek tuple ke andar purana record mil raha tha. Phir break kyon?** Caller ka contract returned object ki class aur uske attributes se tha. Purani call par attribute access fail hota. Corrected test old caller ko exact same expression use karne deta hai.
+- **Q. Assertion order aur evidence coverage mein kya farq hai?** Sahi guard galat order mein assert ho sakta hai jab saari lines cited hon. Aur sahi assertion ke saath middle guard ki line missing ho sakti hai. Dono ke corrective actions future mein alag honge.
+- **Q. Do half-spans milkar poora call dikhayen to proposition verifier kya karta hai?** K2 symbolic verifier ek claim-local citation mein poora call maangta hai. Overlap hone se insufficient-span fact milta hai. Guard verifier ka original rule covered lines ka union hai.
+- **Q. Ek same-line duplicate ko deduplicate kyun nahi karte?** Do syntactic calls same spelling rakh sakti hain. Distinct alternatives hataane se unique occurrence ka jhootha impression milta hai.
+- **Q. Readable text evidence ko authenticated kyon nahi banata?** Supplied bytes, path aur lines internally consistent ho sakte hain. Yeh independent Git blob attestation ya job event record nahi deta.
+- **Q. Missing runtime record se unavailable kab declare karoge?** K3.1 koi final classification nahi karta. “Last job” ko producer-bound unique run se resolve karna baaki hai. Empty search, budget stop aur incomplete inventory se availability open rehti hai.
+- **Q. New diagnostic code badalne ka consumer par kya asar hai?** Stable string par dependent consumer replay/filter karta hai. Display reason edit safe hai jab code aur structured payload same rahen. Wording-change test isi separation ko exercise karta hai.
+
+K3.1 completion ke liye Kamlesh ki explicit review approval pending hai. K3 local commit chaaron approved sub-milestones ke baad. GitHub publication K8 tak deferred hai.
+
+## K3.1 final coverage and correctness audit · 10 December 2026
+
+Reference HEAD `ce211b309fc257ced36d1086db297283c2507f0e`, branch `feature/eere-evaluation`. Baseline ko current working tree par phir measure kiya: 329 EERE tests, 1,023/1,059 statements, 369/410 branch outcomes. Coverage.py JSON se neeche exact counts aur arcs liye. Ek partially covered branch line mein multiple missing outcomes ho sakte hain. Percentages separate denominators par hain.
+
+### Before this audit
+
+| Module | Stmts | Hit | Miss | Stmt % | Branches | Hit | Miss | Branch % | Missing lines |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| __init__.py | 0 | 0 | 0 | — | 0 | 0 | 0 | — | — |
+| diagnosis.py | 128 | 103 | 25 | 80.47 | 98 | 69 | 29 | 70.41 | 35, 41, 56, 63, 66, 70, 73, 75, 77, 80, 87, 89, 90, 92, 94, 95, 104, 106, 108, 139, 143, 167, 180, 188, 190 |
+| diagnostic_types.py | 145 | 141 | 4 | 97.24 | 16 | 12 | 4 | 75.00 | 116, 141, 154, 158 |
+| guards.py | 189 | 185 | 4 | 97.88 | 76 | 72 | 4 | 94.74 | 110, 117, 151, 154 |
+| obligations.py | 102 | 102 | 0 | 100.00 | 44 | 44 | 0 | 100.00 | — |
+| review.py | 227 | 227 | 0 | 100.00 | 74 | 74 | 0 | 100.00 | — |
+| verification.py | 268 | 265 | 3 | 98.88 | 102 | 98 | 4 | 96.08 | 459, 466, 532 |
+| Total | 1059 | 1023 | 36 | 96.60 | 410 | 369 | 41 | 90.00 | — |
+
+Baseline missing branch arcs (origin → destination, pre-audit line numbers):
+
+- `diagnosis.py` — 34→35, 40→41, 55→56, 62→63, 65→66, 67→70, 72→73, 74→75, 76→77, 79→80, 82→84, 86→87, 88→89, 89→90, 89→91, 91→92, 93→94, 94→95, 94→96, 101→105, 103→104, 105→106, 107→108, 138→139, 142→143, 163→167, 179→180, 187→188, 189→190.
+- `diagnostic_types.py` — 110→116, 138→141, 153→154, 155→158.
+- `guards.py` — 109→110, 116→117, 147→151, 153→154.
+- `verification.py` — 458→459, 465→466, 531→532, 642→649.
+
+### What the misses meant
+
+| Class | Actual paths and engineering decision |
+| --- | --- |
+| Important validation and correctness | Diagnosis 35, 56, 63, 70, 77, 87, 100, 104, 106, 108 and inventory 139, 143, 167, 180, 188, 190 check linkage, support, permitted resources, typed facts and provenance. Line 100 already executed in the baseline. Added transport, cross-verifier, malformed inventory and stale nested location cases. Existing tests separately cover wrong query/repository/revision/answer, wrong job, missing provenance, incomplete inventory, conflicting observations and scoped runtime uncertainty. Diagnostic types 116, 141, 154, 158 reject out-of-site citation ranges and contradictory graph resolutions/candidates. Malformed graph maps and association IDs reach verification 459, 466, 532. |
+| Defensive error handling | Diagnosis 41, 66, 75, 80 reject a tuple from an old incompatible caller, raw decision string, mutable diagnostic list and raw dictionary respectively. Public handoffs can receive these shapes even if internal verifiers produce well-formed records. Guard 110 and 117 skip token trivia next to header boundaries. No genuinely parsed example exercising either skip was established. |
+| Normal execution | Diagnosis 73, 89–90, 92, 94–95 traverse occurrence, target and condition sites. An occurrence or assertion tuple may have multiple elements; normal loop exits are measured outcomes too. AssociationGap needs no site (82→84 and 101→105). Tests transport genuine leaf records before corrupting one nested reference and exercise real zero/multiple-association judgments. Guards 151 and 154 handle valid Python calls inside declaration defaults and if predicates; verifier returns unsupported enclosing flow and an open judgment. |
+| Unreachable under the public preconditions | Verification 642→649 would inspect a known zero-line file as either the cited site or a resolved symbol declaration. Entry requires a valid one-based source location within the pinned file. With zero lines there is no such location. Defensive code retained; no fabricated out-of-bounds source or direct private-loader invocation. |
+
+### Decision-point and transport correctness
+
+K2.3 correctly emits an open leaf for runtime. Transport independently accepted a modified copy marked SUPPORTED with static citation IDs and zero diagnostics. Its generic support check accepted this shape and the per-fact runtime check iterated zero times. Two other contradictions also passed: association count could disagree with the verdict/gap, and a MISMATCH verdict could carry an unresolved-target detail. Four regression cases first failed with DID NOT RAISE. The original suite had 68 other focused cases deselected in that reproduction-only run.
+
+Only the K3.1 handoff validator changed implementation during this audit. It rejects source-only runtime support before iterating facts. For zero or multiple associations it checks the exact expected association gap and verdict. A uniquely associated judgment cannot claim an association gap. Non-association runtime detail requires an insufficient runtime verdict. A target-mismatch detail and MISMATCH verdict must agree. K2 decision logic and shared schemas were left at their existing behavior. These are structural checks. Independently authenticating source, a producer, or a real run would require evidence outside this handoff.
+
+35 new focused cases cover the four reproducers, transported leaf shape, real ambiguous/absent associations, inventory foreign keys, genuine and damaged nested records, citation identity/range, invalid graph candidate alternatives, unsupported header/default calls and cross-verifier facts. Existing assertions remain in place. No exclusions or direct calls into unreachable verifier paths.
+
+### Final measurement and verification
+
+| Module | Stmts | Hit | Miss | Stmt % | Branches | Hit | Miss | Branch % | Missing lines |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| __init__.py | 0 | 0 | 0 | — | 0 | 0 | 0 | — | — |
+| diagnosis.py | 141 | 141 | 0 | 100.00 | 108 | 108 | 0 | 100.00 | — |
+| diagnostic_types.py | 145 | 145 | 0 | 100.00 | 16 | 16 | 0 | 100.00 | — |
+| guards.py | 189 | 187 | 2 | 98.94 | 76 | 74 | 2 | 97.37 | 110, 117 |
+| obligations.py | 102 | 102 | 0 | 100.00 | 44 | 44 | 0 | 100.00 | — |
+| review.py | 227 | 227 | 0 | 100.00 | 74 | 74 | 0 | 100.00 | — |
+| verification.py | 268 | 268 | 0 | 100.00 | 102 | 101 | 1 | 99.02 | — |
+| Total | 1072 | 1070 | 2 | 99.81 | 420 | 417 | 3 | 99.29 | — |
+
+Only three arcs remain: guards 109→110 and 116→117 (defensive token skips), and verification 642→649 (zero-line precondition above). The two uncovered statements are guards 110 and 117. At the stable K2 checkpoint statement/branch coverage was 99.06%/97.26%. Current coverage is 99.81%/99.29% on a larger implementation. Full measured coverage of diagnosis.py does not authenticate transported data or constitute a proof for every combination of inputs.
+
+| Separate offline run | Passed | Failed | Skipped | Xfailed | Deselected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Focused diagnosis | 103 | 0 | 0 | 0 | 0 |
+| Original K2 verifier/review | 179 | 0 | 0 | 0 | 0 |
+| All original K1/K2 EERE | 261 | 0 | 0 | 0 | 0 |
+| All repository test files in the K2 tree | 599 | 0 | 0 | 0 | 0 |
+| Shared integration | 19 | 0 | 0 | 0 | 0 |
+| All EERE with coverage | 364 | 0 | 0 | 0 | 0 |
+| Full repository | 702 | 0 | 0 | 0 | 0 |
+
+Python 3.11.9 in the existing venv. UV_NO_SYNC=1, UV_OFFLINE=1, UV_NO_ENV_FILE=1, UV_PYTHON_DOWNLOADS=never. No package operations. Reproduce coverage from project root with `.\.venv\Scripts\python.exe -m pytest -q tests/eere --cov=src.eere --cov-branch --cov-report=term-missing`; JSON output during the audit was directed to TEMP. Project pytest pythonpath is ".". Full suite was unfiltered. Ruff lint and format checks target all of src and tests. Git whitespace checks cover tracked diffs and each untracked file. review.py, test_guards.py and test_symbol_verification.py have empty diffs against stable K2.
+
+Final working-tree inventory: modified docs/members/KAMLESH_DEV_LOG.md, src/eere/guards.py, src/eere/verification.py; untracked src/eere/diagnosis.py, src/eere/diagnostic_types.py, tests/eere/test_diagnosis.py. The audit itself edited only the log, diagnosis.py and test_diagnosis.py. Index empty. No local commit. Tests use synthetic billing inputs; real S1 ingestion and independently sourced runtime evidence remain separate integration dependencies. K3.1 completion approval pending.
+
+## K3.2 · Claim and obligation diagnosis · 10 December 2026
+
+Kamlesh approved K3.1 as complete and authorized K3.2 only. Before edits, branch `feature/eere-evaluation`, HEAD `ce211b309fc257ced36d1086db297283c2507f0e`, empty index and existing six-path working tree matched the handoff. Independent offline reruns gave 702 repository, 599 original repository, 103 K3.1, 364 EERE and 19 integration passes. Coverage reproduced at 1,070/1,072 statements and 417/420 branches. Lint passed; format check reported 43 files. The historical K3.1 entries above describe their status at the time.
+
+### Billing example aur architecture
+
+Question hai “What guards send(), and did it run in the last job?” Draft ki claim mein line 4 ka citation hai. K2 syntax aur graph review ne line 2 par outer ready aur line 3 par inner approved establish kiya. Dono headers citation se missing hain. Claim view mein dono typed facts ke references [0, 1] hain. Guard obligation view wahi references use karta hai. Runtime inventory entry ke paas koi row nahi, isliye uska omitted finding sirf original obligation ID carry karta hai. Revised answer mein lines 2–4 ka citation lexical guards support karta hai. Dusri, uncited claim runtime ko address karti hai. Uska MissingRuntime fact aur uncited flag dono milte hain. Report mein original answer ID, revised answer ID aur complete revision alag se trace hote hain.
+
+Real-life analogy: expense auditor ek missing approval ko audit register mein ek baar likhta hai. Employee ki file aur reimbursement requirement dono usi entry ka reference dete hain. Receipt cite hona, particular approval milna aur transaction ka actually settle hona teen distinct observations hain. Isi tarah trace citations, leaf support, alternative-group support aur K2 summary support ko unke respective levels par preserve kiya.
+
+Public entry: `diagnose_review(review, *, query, answer, evidence, files, source_texts)`. Graph nodes, relationship maps aur verifier callbacks is interface ko chahiye hi nahi. Scope ke andar K3.1 handoff validator aur K2 ki existing structural utilities reuse hoti hain. K2.2/K2.3 semantic verification dobara nahi chalti. Output classes diagnosis.py mein hain kyunki ClaimReview, ObligationReview, RowKey, Conflict aur Summary par depend karti hain. Foundational diagnostic_types.py ko review module ka dependency nahi diya. K2 review, leaf verifier implementations aur shared schemas unchanged hain.
+
+### Code ko statement-by-statement padhein
+
+Line numbers current src/eere/diagnosis.py ke hain. Multi-line expression ko ek Python statement ki tarah padhein.
+
+| Lines | Simple Hinglish explanation |
+| --- | --- |
+| 235–244 | FindingKind ke stable values structural situations identify karte hain. FACT original typed payload ko represent karta hai. Empty inventory, omitted obligation, unlinked slot, unassociated/uncited claim aur competing assignment ke separate kinds hain. |
+| 247–255 | Frozen Finding mein row keys ordered tuple hain. Conflict ko do endpoints milte hain. Leaf fact ko ek row milti hai. Structural finding mein sirf applicable claim index, ordinal ya obligation ID set hota hai. Missing identity ke liye None hi rehta hai. |
+| 259–269 | finding_refs deterministic integer tuple hai. primary pehla index ya None deta hai. secondary first ke baad ka slice hai. Primary display ki first entry hai. |
+| 272–294 | ClaimDiagnosis original claim review ko aur ObligationDiagnosis requirement review ko carry karta hai. Report scope, prior version, inventory origin, answer summary, conflicts, canonical findings aur dono views bundle karta hai. TypeAdapter complete transport type ka schema ek baar banata hai. |
+| 298–311 | K2 _summary se expected rows, state aur ordered first-use support reconstruct karo. Copied summary compare karo. Phir har leaf ki scope aur diagnostics explicitly compare karo. K2 equality in optional fields ko intentionally ignore karti hai, isliye ordinary dataclass equality alone yahan insufficient hai. |
+| 313–339 | Supported/mismatch call judgment ke paas exactly one resolved Binding hona chahiye. Owner, site aur supplied spelling reviewed association se match karte hain. Supported case mein target ID claimed symbol se match karti hai. Mismatch case mein typed fact ka asserted ID/name/site aur observed ID actual reviewed occurrence se match karna chahiye. Ye supplied records ki consistency check hai. |
+| 341–361 | AnswerReview scope aur previous/current self-reference validate karo. Obligation sequence aur ID dictionary banao. Claim trace order aur answer-summary rows se leaf tuple lo. K3.1 validator query, answer, snapshot, evidence, traces aur judgments ki checks chalata hai, including forged static-as-runtime support rejection. |
+| 362–371 | Extra source-text keys reject karo. Generated origin par existing K1 function se inventory order/content reproduce karo. Supplied origin ki pinned identities aur membership validate hoti hain. Explicit-empty origin ko zero obligations chahiye. |
+| 372–378 | Slots ko canonical claim order mein flatten karo. Obligation ranks inventory se bante hain. K2 _ordered_slots fragment bounds, text, scope, ordinal uniqueness, link membership, alternative groups aur sort order check karta hai. Returned order ko supplied order se compare karo. |
+| 379–395 | Har claim ke slots ka owner index check karo. Har link ke liye expected RowKey actual claim index, slot ordinal aur supplied obligation ID se banta hai. Next canonical row ka key match hona chahiye. Isse missing, duplicate aur misordered rows detect hote hain. |
+| 396–416 | Leaf ka claim, obligation, candidate sequence, candidate fragment aur alternative_group corresponding slot/link se compare karo. Reviewed call occurrence consistency check karo. Declared conflicts aur do grouping lists mein existing row append karo. Extra unlinked rows reject karo. |
+| 418–425 | K2 ke existing conflict rules se transported pair identities validate karo. Exact ordered endpoints chahiye; display reason ko parse nahi karte. Confirmed endpoints ka set summary validation ko milta hai. Output mein original Conflict records rehte hain. |
+| 426–449 | Per-claim expected summary ko actual claim rows aur unlinked slot gaps se check karo. Empty claim grouping UNASSOCIATED ho sakti hai. Per-obligation expected summary original inventory order mein check karo; empty group OMITTED hota hai. Global summary mein omitted/unassociated/unlinked gaps aur empty inventory ka existing state preserve hota hai. |
+| 452–466 | diagnose_review pehle complete boundary validate karta hai. Typed JSON round trip validated records ko detach karta hai aur nested tuple/frozen types restore karta hai. Snapshot ki cost input size ke saath grow karti hai. |
+| 467–476 | rows_by_key canonical row objects index karta hai. canonical_group har group summary ko inhi row references se rebuild karta hai. Isse claim aur obligation views mein leaf ya ordered candidate facts ki independent editable copies nahi banti. |
+| 477–490 | emit mein len(findings) next report-local reference deta hai. Finding ek baar append hota hai. Endpoints se claim/obligation IDs collect hote hain. dict.fromkeys same conflict ko same group mein twice list hone se bachata hai. Explicit structural IDs bhi relevant index ko milte hain. |
+| 491–502 | Original conflict pairs sabse pehle emit hote hain. Do stable row passes mein competing/ambiguous rows pehle dikhte hain. Har pass original row order preserve karta hai. Har row ke facts original verifier order mein emit hote hain. Supported conditional row par bhi competing-assignment finding milta hai. |
+| 503–524 | Claim trace aur slots se uncited, unassociated aur unlinked entries alag emit karo. Requirement view mein omitted state par original ID use karo. Empty inventory ko report-level entry milti hai. Synthetic claim, occurrence, obligation ya run identity nahi banti. |
+| 525–end | Answer scope, prior version, Summary aur Conflict sequence preserve karo. Finding list aur reference lists tuplify karo. Views claim/inventory order mein return hote hain. Kisi view ka primary integer isi report ki findings tuple mein resolve hota hai. |
+
+**Python example, actual output ko kaise padhein**
+
+```python
+claim = report.claims[0]
+for ref in claim.finding_refs:
+    finding = report.findings[ref]
+    if finding.fact is not None:
+        print(finding.fact.reason)
+```
+
+Pehli line original claim index 0 select karti hai. Loop primary aur phir har secondary reference padhta hai. Tuple indexing same canonical Finding object return karti hai. Final condition structural entries ko distinguish karti hai, aur last line original stable code padhti hai. Wording translate ya edit hone par bhi code same rehta hai. Puri lineage ke liye finding.row_keys, claim.review.slots ke half-open character offsets, claim.review.trace.citations aur row.leaf.supporting_ids available hain. Competing row par row.supported false reh sakta hai jab leaf ka decision supported ho.
+
+### Algorithm, complexity aur trust boundary
+
+C claims, O obligations, S slots, R reviewed rows, F leaf facts, X conflict pairs, E retained evidence references. Validated records se display projection banane ka expected time O(C + O + S + R + F + X + E) hai, usual average-case dictionary lookups ke saath. Do passes over R linear rehte hain. Har conflict ke sirf do endpoints hain. Output indices ke liye O(C + O + S + R + F + X) entries aur evidence lineage ke liye retained data chahiye. Alternative group ka numeric identifier apne slot ke andar scoped hai. Global integer finding references sirf isi answer report ke andar valid hain.
+
+End-to-end validation mein aur costs hain. K3.1 source spans reread karta hai aur complete traces compare karta hai. K1 generated inventories par query processing dobara hoti hai. K2 slot validation serializes nested candidates, S slots sort karta hai, aur har slot ke L links ko sort karta hai: O(S log S + sum L log L) plus payload size. Structural comparison, nested fact/association validation, hashing a Binding with candidate tuples, and detailed JSON snapshot/equality actual nested payload length par depend karte hain. K2 conflict consistency mein same resolved binding par k comparable rows ke liye O(k²) comparisons ho sakte hain; X pairs order karne mein O(X log X). K3.1 support membership check mein claim ke S_ids supporting aur C_ids cited IDs ke liye O(S_ids × C_ids) lag sakta hai. Peak memory mein normalized review snapshot, serialized bytes, graph alternative tuples, grouped row references aur conflict tables included hain. Koi full-pipeline linear-time ya latency benchmark claim nahi hai.
+
+Trade-off: private K2 structural helpers reuse karne se same summary/conflict definitions maintain rehte hain. Future K2 changes ke saath integration regression suite chalana zaroori hai. Supplied obligation inventories aur reviewed slot interpretations ka external completeness independently certify nahi hota. Supplied previous answer UUID ka actual predecessor prove karne ke liye original version chain chahiye. Local validation coherent records aur exact pinned handoff check karti hai. Real repository truth ya job identity authenticate nahi karti.
+
+### Verification aur actual fixes
+
+First scoped run mein 17 pass, 1 fail. New polarity fixture ne model_copy se branch enum ko plain string bana diya tha. K2 strict slot serializer ne invalid transport reject kiya. Fixture mein real IF_FALSE enum use kiya; validator ko relax nahi kiya. Grouped-row corruption tests specifically optional diagnostics/scope equality ka blind spot exercise karte hain. Other tests cover real billing draft/revision, many-to-one and one-to-many relationships, conditional support, omitted/empty/unlinked situations, both conflict endpoints, candidate multiplicity, typed K3.1 vocabulary, replay, wrong input identities and forged summaries. Replay test mein verifier entry points aur recovery constructors invocation par fail hote hain, isliye accidental reverification/recovery detect hoti hai.
+
+Existing Python 3.11.9, all four offline UV settings retained. No package sync/install. Runs overlap.
+
+| Run | Passed | Failed | Skipped | Xfailed | Deselected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Focused K3.2 TestK32 | 51 | 0 | 0 | 0 | 0 |
+| Original K3.1 test functions, explicit node IDs | 103 | 0 | 0 | 0 | 0 |
+| Original K1/K2 EERE files | 261 | 0 | 0 | 0 | 0 |
+| All original K2-checkpoint repository tests | 599 | 0 | 0 | 0 | 0 |
+| Shared integration | 19 | 0 | 0 | 0 | 0 |
+| All current EERE with branch coverage | 415 | 0 | 0 | 0 | 0 |
+| Full repository | 753 | 0 | 0 | 0 | 0 |
+
+Coverage measurement: `-m pytest -q tests/eere --cov=src.eere --cov-branch --cov-report=term-missing` with separate JSON report under TEMP. Percentages from actual covered line and branch counts.
+
+| Module | Statements | Statement coverage | Branch outcomes | Branch coverage |
+| --- | ---: | ---: | ---: | ---: |
+| __init__.py | 0/0 | — | 0/0 | — |
+| diagnosis.py | 318/318 | 100.00% | 196/196 | 100.00% |
+| diagnostic_types.py | 145/145 | 100.00% | 16/16 | 100.00% |
+| guards.py | 187/189 | 98.94% | 74/76 | 97.37% |
+| obligations.py | 102/102 | 100.00% | 44/44 | 100.00% |
+| review.py | 227/227 | 100.00% | 74/74 | 100.00% |
+| verification.py | 268/268 | 100.00% | 101/102 | 99.02% |
+| Total | 1247/1249 | 99.84% | 505/508 | 99.41% |
+
+K3.1 baseline was 702 full tests, 364 EERE, 99.81% statements and 99.29% branches. Remaining misses are unchanged: guards.py 109→110 and 116→117 skip header token trivia. No genuine parsed input exercising those skips was established. verification.py 642→649 would load a zero-line file through a path requiring an in-bounds one-based site. Synthetic coverage establishes exercised code paths only. Real S1 ingestion, Subrat’s graph conventions, Dinesh’s versioned claim-local citations and independent runtime evidence remain integration dependencies documented above.
+
+Ruff lint passed, formatting check reported all 43 source/test files formatted, Git diff whitespace checks cover tracked and untracked paths. This milestone edited src/eere/diagnosis.py, tests/eere/test_diagnosis.py and this log. Against committed K2 the complete inventory is modified docs/members/KAMLESH_DEV_LOG.md, src/eere/guards.py, src/eere/verification.py and untracked src/eere/diagnosis.py, src/eere/diagnostic_types.py, tests/eere/test_diagnosis.py. Approved guards.py and verification.py SHA-256 hashes match their pre-edit values. Empty staging area. No commit or publication.
+
+### Interview questions
+
+- **Q. Claim aur obligation views ka answer alag kyun ho sakta hai?** Ek supported claim ek requirement cover karti hai; question ki doosri requirement bilkul omitted ho sakti hai. Dono inventories ko preserve karna zaroori hai.
+- **Q. Ek hi conflict ki do rows ek hi obligation par hon to kya hota hai?** Finding mein dono endpoints rehte hain. Obligation view mein us finding ka reference ek baar aata hai.
+- **Q. Row order preserve karke ambiguity first kaise dikhate hain?** Stable partition mein pehle ambiguous/competing rows traverse karo, phir ordinary rows. K2 summary rows apne original order mein rehti hain.
+- **Q. K2 judgments equal hon phir bhi copied summary invalid kaise ho sakti hai?** Backward compatibility ke liye scope aur diagnostics comparison se excluded hain. K3.2 un fields ko separately compare karta hai.
+- **Q. Empty search se runtime unavailable kyun nahi?** Search result ke paas producer-bound run identity, complete permitted inventory aur reliable absence observation zaroori nahi hain. MissingRuntime wahi evidentiary limit preserve karta hai.
+
+### K3.3 theory and proposal only
+
+K3.2 ka result batata hai kis requirement ke liye kya evidence gap hai. K3.3 ka proposed unit original obligation hai. Pure classification/projection function ko validated DiagnosisReport, scoped availability observations/references, explicitly permitted resource inventory aur pinned shared handoff do. Fully supported static obligation par established group support IDs use ho sakte hain. Open, partial, conflicted, omitted ya runtime obligation par unresolved detail preserve karo. MISSING ka matlab required support abhi establish nahi hua. UNAVAILABLE ke liye exact scope aur independently justified absence basis chahiye. Current contract mein AUTHENTICATED enum alone rejected hai. Complete-inventory flag ya DECLARED/INFERRED label se proof manufacture nahi karna hai. Propose pehle team ke saath authoritative absence basis define karein; jab tak permitted basis absent hai uncertainty preserve karein.
+
+Shared RecoveryResult projection mein open status par empty supporting_evidence_ids aur meaningful reason required hain. Successful static support par IDs actual evidence map se resolve honi chahiye. validate_recovery_result ko zero attempts aur zero attempt budget ke saath run karna proposed acceptance check hai. Source-only runtime ko SATISFIED dena shared validator reject karta hai. Partial evidence aur diagnostic provenance K3.2 report mein rehte hain. K4 tak actions aur RecoveryAttempt creation deferred hain. Proposed tests: billing draft/revision, partial support, conflict, competing alternatives, missing runtime, wrong job/revision, incomplete inventory, empty search, budget stop, unsupported construct, and bounded absence when an authoritative contract is available. K3.3 implementation awaits explicit approval.
+
+## K3.3 · Availability classification and initial RecoveryResult projection
+
+Kamlesh approved K3.2 as complete. Before edits, local HEAD was ce211b309fc257ced36d1086db297283c2507f0e on feature/eere-evaluation. Index empty. Independently reproduced 753 full, 415 EERE, 51 K3.2, 103 K3.1, 261 original K1/K2 EERE, 599 original repository and 19 shared integration passes. No failed, skipped, xfailed or deselected cases. Coverage was 1,247/1,249 statements and 505/508 branches. Ruff lint passed and all 43 files passed formatting.
+
+### Scope aur authority ka decision
+
+Evidence availability poochhti hai ki particular resource mil sakta hai. Sufficiency poochhti hai ki verified evidence poori obligation establish karta hai. Billing.py mein line 4 readable hone par bhi outer ready aur inner approved ki lines missing ho sakti hain. Is draft ka guard result MISSING hai. Revised citation lines 2–4 verify hone par static guard result SATISFIED hai. Dono cases mein last-job execution MISSING hai. Positive aur negative runtime claims dono source-only boundary ke andar open hain.
+
+Open-world example: ek hospital counter par file absent mili. Archive aur doosre authorized store ki situation unknown hai. Closed-world absence ke liye scope, known complete nonempty inventory, har permitted alternative ka authoritative absence outcome aur producer ki actual authority establish honi chahiye. all([]) true hota hai, par empty inventory evidence nahi deta. Ek producer ke records doosre producer ki coverage establish nahi karte.
+
+Repo inspection mein SourceEvidence pinned source span identify karta hai. ObservationReference query/repo/full commit, answer, obligation, resource aur reference bind karta hai. Iska contract expressly carries no attestation. AvailabilityFact DECLARED/INFERRED observations transport kar sakta hai. Current validator AUTHENTICATED label reject karta hai. RuntimeResource mein producer, run_id aur record_id chahiye. “Last job” ko run ID resolve karne ka mechanism nahi hai. S1 discovery skips/budget errors aur absent text bhi complete permitted inventory ki authoritative global absence certify nahi karte. Isliye K3.3 ke current results SATISFIED ya MISSING hote hain. UNAVAILABLE ke liye approved producer contract ek outstanding integration dependency hai. Koi trusted flag, simulated signer, shared schema change ya artificial positive trust test add nahi hua.
+
+### Entry point aur handoff
+
+```python
+projection = project_recovery_results(
+    diagnosis_report, review=original_review, query=query, answer=answer,
+    evidence=evidence, files=files, source_texts=source_texts,
+)
+guard_result, runtime_result = projection.results  # two-obligation billing fixture
+```
+
+Pehli call mein K3.2 report ke saath independently retained K2 review chahiye. Modified report ke mutually consistent copies ko apni authenticity justify karne dena unsafe hota. Scope, group/leaf support, alternative assignments, conflict endpoints, facts aur canonical reference order validate hote hain. K2 verification ya public K3.2 diagnosis dobara nahi chalti. Byte comparison existing typed review transport ka use karta hai kyunki K2 dataclass equality deliberately diagnostic metadata ignore karti hai. Ye consistency check caller ke original review ko externally authenticate nahi karta. Snapshot and source scope validation shared routines se hoti hai.
+
+Doosri line fixture ki original obligation order use karti hai. Projection retains original DiagnosisReport with all primary and secondary findings. Shared RecoveryResult mein obligation_id, status, attempts, supporting_evidence_ids aur optional reason hain. SATISFIED ko ordered distinct group IDs milte hain. Open result ko empty support list aur meaningful nonblank reason milta hai. Partial/conditional IDs aur irrelevant citations apne internal row/trace par rehte hain. Shared schema frozen model mein list fields hain; new attempt/support lists constructed per result. Caller ko mutated shared results dubara transport karte waqt revalidate karna chahiye.
+
+### Source walkthrough
+
+| src/eere/diagnosis.py | Kaam |
+| --- | --- |
+| _validate_observations, line 204 | Existing K3.1 checks reuse karke scoped observations/references validate aur retain karo. K3.1 public input apni original single-resource shape rakhta hai. K3.3 catalog per obligation multiple alternatives accept karta hai. Har producer ke records same specified run mein hone chahiye. Do producers ke externally supplied IDs se execution equivalence infer nahi hoti. Unknown references, mismatched jobs, revision errors, contradictory observations aur unsupported authority reject hote hain. |
+| _finding_index, line 530 | K3.2 ka original ordered finding/index traversal shared hai. Report verification ke liye wahi deterministic mapping use hoti hai. K3.1 reasons ke readable text ko parse nahi karte. |
+| SuppliedHistory / RecoveryProjection, lines 587, 595 | Initial ordered results, report, normalized availability records, provenance references, permitted runtime identities aur optional supplied archival history saath return hote hain. Inventory completeness observation ki original value hi rehti hai. |
+| _check_projection_report, line 609 | Immutable report inventories require karo. Original K2 review validate karo. Report ke embedded review records ko independent original se compare karo, including ignored-by-equality fields. Unknown, dropped, reordered, negative ya boolean finding refs accept nahi hote. |
+| _missing_reason, line 652 | Structured kind/code aur typed guard position, missing lines ya assertion difference se display reason banta hai. Incomplete inventory aur nonauthoritative absence observations ka context add hota hai. Same display label repeat hone par text compact hota hai; report ke secondary facts intact rehte hain. |
+| _initial_result, line 679 | Sirf obligation summary ka all-reviewed-supported state sufficient hai. Summary ke established IDs use karo. Baaki valid open states MISSING rehti hain. K3.1 runtime checks aur shared validator forged static-supported runtime ko reject karte hain. |
+| project_recovery_results, line 696 | Inputs validate karo, availability scope bind karo, supplied history validate karo, observations obligation ID se group karo. Already established supporting evidence ko unavailable batane wali contradictory observation reject hoti hai. Har original obligation ke liye independent RecoveryResult banao. Har result par validate_recovery_result with actual query, obligation, evidence, files, texts and max_recovery_attempts=0 chalta hai. Empty obligation tuple zero results deta hai. |
+
+RecoveryAttempt ka attempt_no consecutive 1 se start hota hai, action enum hai, target nonblank hai aur found IDs distinct hain. Found aur sufficient evidence alag hain. New projection kabhi attempt execute ya record nahi karti. Optional SuppliedHistory ka scope same query/revision aur current ya directly linked previous answer se match hona chahiye. Earlier shared records ko stated per-obligation history_budget, ID membership, numbering aur evidence references se validate karke detached copies mein retain karte hain. Historical status ek supplied historical assertion hai; usse current support ya independent absence derive nahi hoti. Initial result ka attempts=[] us history ke presence mein bhi true hai.
+
+**Cost aur limitations.** Classification inventory order mein ek pass, availability observations/reference/catalog aur history par separate passes leti hai, plus open obligations ke finding references, evidence IDs and emitted reason text. Average dictionary lookup constant hai. End-to-end cost mein original review validation (including K2 conflict comparisons), canonical finding/index reconstruction, transport serialization, nested validators, shared span rereads aur optional historical evidence validation bhi aate hain. Temporary storage typed transport comparison aur retained data size par depend karta hai. Real-repository availability truth ya latency benchmark verify nahi hua. Previously recorded S1, graph and versioned-answer dependencies remain applicable.
+
+### Offline verification and inventory
+
+Python 3.11.9 from the existing .venv. UV_NO_SYNC=1, UV_OFFLINE=1, UV_NO_ENV_FILE=1, UV_PYTHON_DOWNLOADS=never. Tests below are separate overlapping runs. K3.3 tests include order/deduplication, billing draft/revision, ordinary semantic gaps, alternative assignments, partially supported groups, conflicts, ambiguous rows, positive/negative runtime claims, multiple resource alternatives, cross-producer uncertainty, forged report fields and runtime support, provenance/identity mismatch, duplicate/inconsistent observations, budget and supplied attempt history. Spy verification checks every shared projection used budget zero and supplied history used its own budget. Reject-on-call doubles check that projection performs no new verification, diagnosis or recovery attempt.
+
+| Run | Passed | Failed | Skipped | Xfailed | Deselected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Focused K3.3 | 61 | 0 | 0 | 0 | 0 |
+| K3.2 regressions | 51 | 0 | 0 | 0 | 0 |
+| Original K3.1 regressions | 103 | 0 | 0 | 0 | 0 |
+| Original K1/K2 EERE | 261 | 0 | 0 | 0 | 0 |
+| Original K2-checkpoint repository | 599 | 0 | 0 | 0 | 0 |
+| Shared integration | 19 | 0 | 0 | 0 | 0 |
+| Current EERE with coverage | 476 | 0 | 0 | 0 | 0 |
+| Full repository | 814 | 0 | 0 | 0 | 0 |
+
+| EERE module | Statements | Statement coverage | Branches | Branch coverage |
+| --- | ---: | ---: | ---: | ---: |
+| __init__.py | 0/0 | — | 0/0 | — |
+| diagnosis.py | 421/421 | 100.00% | 239/240 | 99.58% |
+| diagnostic_types.py | 145/145 | 100.00% | 16/16 | 100.00% |
+| guards.py | 187/189 | 98.94% | 74/76 | 97.37% |
+| obligations.py | 102/102 | 100.00% | 44/44 | 100.00% |
+| review.py | 227/227 | 100.00% | 74/74 | 100.00% |
+| verification.py | 268/268 | 100.00% | 101/102 | 99.02% |
+| Total | 1350/1352 | 99.85% | 548/552 | 99.28% |
+
+Coverage used pytest tests/eere --cov=src.eere --cov-branch, with JSON output in TEMP. Remaining branch in diagnosis.py 667→669 is the fallback when describing an open obligation with zero display findings. Current valid K3.2 inventories exercised here give open obligations at least one finding. Retained that defensive fallback. Guards 109→110 and 116→117 are header-token trivia skips. Verification 642→649 is the zero-line path described in the earlier audit. No coverage exclusions added.
+
+Ruff lint and all 43 source/test formatting checks passed. Whitespace checks include tracked and untracked paths. K3.3 changed only src/eere/diagnosis.py, tests/eere/test_diagnosis.py and this member log. Against committed K2: modified docs/members/KAMLESH_DEV_LOG.md, src/eere/guards.py, src/eere/verification.py; untracked src/eere/diagnosis.py, src/eere/diagnostic_types.py, tests/eere/test_diagnosis.py. Protected verifier file hashes match the previous milestone and review.py, existing K2 tests, shared schemas and shared integration remain at the checkpoint. No dependency operations, staging, commit or publication. K3.3 ready for review.
+
+## K3.4 — Handoff replay and final verification
+
+### Replay ka matlab
+
+Invoice audit mein original bill aur corrected bill dono ki apni version ID aur receipt hoti hai. Purane bill ka audit log preserve hota hai, aur corrected bill ka decision uski apni receipt se aata hai. Billing fixture mein draft line 4 cite karta hai. Outer guard line 2 aur inner guard line 3 absent hain, aur runtime requirement omitted hai. Revision lines 2–4 cite karti hai. Correct guard SATISFIED hota hai. Reversed guard order MISSING rehta hai. Positive aur negative last-job assertions MISSING rehte hain. Declared unavailable observation provenance ke saath preserve hoti hai, aur current producer contract usse authoritative absence establish karne ki capability nahi deta.
+
+### Implementation walkthrough
+
+- tests/eere/test_diagnosis.py:2186. Same-line fixture genuine call verifier se AMBIGUOUS_OCCURRENCE nikalti hai. Dono original graph candidates aur dono AST spellings inspect hote hain. Result mein zero support aur zero attempts hain. Fresh replay findings aur result compare karta hai.
+- Line 2207. generate_obligations real K1 IDs banata hai. Reviewed slots exact answer fragment aur guard sequence carry karte hain. projection_inputs calls review_answer and diagnose_review. Draft ka RecoveryResult JSON mein serialize aur shared schema se restore hota hai. Revised run original draft ko previous_answer aur restored results ko SuppliedHistory deta hai. Har revised result independently validate_recovery_result se validate hota hai. Attempt constructor par fail-on-call check laga hai. Proposition aur evidence-map insertion order reverse karke fresh pipeline chalti hai.
+- Line 2370. Definition aur call-target inputs genuine verifier results produce karte hain. Conditional group, multiple reviewed associations, aur explicit conflict ke variations mein leaf support preserve hota hai aur affected obligation open rehti hai. Reversed input slot order canonical result ko reproduce karta hai.
+- Line 2461. Har malformed variation ek valid starting projection se aata hai. Stale answer ID, wrong full commit, misindexed citation, forged group support, and wrong historical answer or revision all reject with targeted errors.
+
+K3.4 uses synthetic producer data shaped like the shared handoff, with production validators and verifier-generated judgments. The initial 13 focused cases passed and the added same-line ambiguity case passed in the final 14-case run. K3.4 only required changes to tests and this log. The session restarted before final verification. The working tree was checked before resuming.
+
+### Complexity and coverage
+
+A two-run replay repeats actual K1–K3 cost twice. Per pass, canonical slot/group sorting, pinned source parsing and rereads, and K2 conflict checks dominate in their respective cases. Projection and history validation also scale with findings, source references and serialized payload size. The replay comparison retains two outputs concurrently and is linear in compared payload size. No throughput or real repository performance claim follows from these fixture tests.
+
+EERE coverage remains 1,350/1,352 statements (99.85%) and 548/552 branches (99.28%). diagnosis.py remains 421/421 statements and 239/240 branches. diagnostic_types.py remains 145/145 and 16/16. The remaining diagnosis.py 667→669 outcome formats an open result with no descriptions. Canonical open groups carry a verifier fact, ambiguity, conflict, or omission, and the projection rejects removed or forged findings. guards.py 110 and 117 are header token-trivia skips. The verification.py branch 642→649 handles an empty file on a syntax path that requires an in-bounds source site. Review existing coverage boundaries rather than fabricating an invalid input to hit a defensive branch.
+
+| Offline run | Passed |
+| --- | ---: |
+| Focused K3.4 | 14 |
+| K3.3 regression | 61 |
+| K3.2 regression | 51 |
+| Original K3.1 regression | 103 |
+| Original K1/K2 EERE | 261 |
+| All EERE with coverage | 490 |
+| Shared integration | 19 |
+| Full repository | 828 |
+
+Every run reported zero failures, skips, xfails and deselections. Runs overlap. Used existing Python 3.11.9, UV_NO_SYNC=1, UV_OFFLINE=1, UV_NO_ENV_FILE=1, and UV_PYTHON_DOWNLOADS=never. Ruff lint and formatting for all 43 files passed. Git whitespace and protected-file checks passed. Branch feature/eere-evaluation, HEAD ce211b309fc257ced36d1086db297283c2507f0e, index empty.
+
+### K4 readiness and roadmap
+
+K3 is ready for review as a synthetic handoff baseline. K4 should turn an open diagnostic into a bounded action at the same pinned snapshot. Start with read_source for an identified guard or definition span. Use follow_graph for unresolved call targets and a mocked search_chunks adapter for broader retrieval. Plan check_run_record only where a producer can supply a concrete job identity and approved runtime contract. Reverify returned evidence before promoting support. Record genuine attempted actions with consecutive numbering and actual evidence IDs within the applicable budget.
+
+S1 integration still needs pinned decoded source maps with exact paths and lines, the producer skip and budget reason conventions, and a real producer-to-EERE replay. Graph occurrence conventions and versioned claim-local citations remain upstream dependencies. Independent runtime evidence and an authoritative absence contract remain open. K4 is roadmap only, pending approval.
+
+### Interview questions
+
+- **What makes replay deterministic?** Stable obligation IDs, canonical ordering, scoped evidence, and structured diagnostics.
+- **Why does previous history stay separate?** It belongs to a prior decision. Current results derive support from the current review and its verified evidence.
+- **Why can a valid citation keep an obligation open?** Readability and a pinned location establish provenance. Verifiers still have to establish that the cited content supports the assertion.
+- **What should recovery do when two same-line calls are indistinguishable?** Preserve both candidates and require more precise occurrence evidence before promoting support.
+
+K3 completion and local commit require Kamlesh's explicit approval.

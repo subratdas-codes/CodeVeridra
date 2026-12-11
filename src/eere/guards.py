@@ -10,12 +10,15 @@ import io
 import tokenize
 from bisect import bisect_left
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from uuid import UUID
 
+from src.eere import diagnostic_types as dt
+from src.eere.diagnostic_types import DiagnosticReason as R
 from src.eere.verification import (
     ClaimProvenance,
     Decision,
+    _occurrence_gap,
     _owner_matches,
     _syntax,
     _validate_association,
@@ -54,6 +57,10 @@ class GuardJudgment:
     decision: Decision
     reason: str
     supporting_ids: tuple[SourceID, ...] = ()
+    diagnostics: tuple[dt.DiagnosticFact, ...] = field(
+        default=(), compare=False, kw_only=True
+    )
+    scope: dt.Scope | None = field(default=None, compare=False, kw_only=True)
 
 
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -118,12 +125,14 @@ class _Headers:
             location=SourceLocation(file_id=file_id, start_line=start, end_line=end),
         )
         required = set(range(node.lineno, self.tokens[colon].start[0] + 1))
+        transition = None
         if not truth:
             index = bisect_left(self.starts, (node.body[-1].end_lineno + 1, 0))
             while self.tokens[index].string not in {"elif", "else"}:
                 index += 1
-            required.add(self.tokens[index].start[0])
-        return condition, required
+            transition = self.tokens[index].start[0]
+            required.add(transition)
+        return condition, required, transition
 
 
 def _context(call, parents, declarations):
@@ -165,12 +174,18 @@ def _difference(actual, asserted):
                 and item.branch != g.branch
                 for g in actual
             ):
-                return "Incorrect guard polarity."
-        return "Unrelated guard expression or location."
-    for i, item in enumerate(actual):
-        if item not in asserted:
-            return f"Omitted {_position(i, len(actual))} guard at line {item.location.start_line}."
-    return "Incorrect guard order or multiplicity."
+                return "Incorrect guard polarity.", "polarity", ()
+        return "Unrelated guard expression or location.", "expression_or_location", ()
+    omitted = tuple(i for i, item in enumerate(actual) if item not in asserted)
+    if omitted:
+        positions = tuple(dt.GuardPosition(_position(i, len(actual))) for i in omitted)
+        first_line = actual[omitted[0]].location.start_line
+        return (
+            f"Omitted {positions[0]} guard at line {first_line}.",
+            "omission",
+            positions,
+        )
+    return "Incorrect guard order or multiplicity.", "order_or_multiplicity", ()
 
 
 def verify_guard(
@@ -206,19 +221,26 @@ def verify_guard(
         tuple(associations),
         Decision.INSUFFICIENT,
         "No claim-obligation association.",
+        scope=dt.Scope(
+            query_id=query.query_id, revision=query.revision, answer_id=trace.answer_id
+        ),
     )
     if not associations:
-        return judgment
+        return replace(
+            judgment, diagnostics=(dt.AssociationGap(reason=R.MISSING_ASSOCIATION),)
+        )
     if len(associations) != 1:
         return replace(
             judgment,
             decision=Decision.AMBIGUOUS,
             reason="Multiple candidate associations.",
+            diagnostics=(dt.AssociationGap(reason=R.AMBIGUOUS_ASSOCIATION),),
         )
     if obligation.kind == ObligationKind.RUNTIME_OBSERVATION:
         return replace(
             judgment,
             reason="Runtime assertion open: no authentic execution record supplied.",
+            diagnostics=(dt.MissingRuntime(site=associations[0].site),),
         )
     prop = associations[0]
     site = prop.site
@@ -230,10 +252,40 @@ def verify_guard(
     }
     required = set(range(site.start_line, site.end_line + 1))
     if not required <= covered:
-        return replace(judgment, reason="Missing call-site evidence.")
+        gaps = [
+            dt.GuardGap(
+                reason=R.GUARD_EVIDENCE_MISSING,
+                site=site,
+                position=dt.GuardPosition.CALL_SITE,
+                missing_lines=tuple(sorted(required - covered)),
+            )
+        ]
+        gaps.append(
+            dt.CitationGap(
+                reason=R.MISSING_CITATION
+                if not trace.citations
+                else R.INSUFFICIENT_SPAN
+                if required & covered
+                else R.IRRELEVANT_CITATION,
+                site=site,
+                required=site,
+                evidence_ids=tuple(s.evidence.evidence_id for s in trace.citations),
+            )
+        )
+        return replace(
+            judgment, reason="Missing call-site evidence.", diagnostics=tuple(gaps)
+        )
     source = files[site.file_id]
     if not source.path.endswith(".py"):
-        return replace(judgment, reason="Unsupported source language.")
+        return replace(
+            judgment,
+            reason="Unsupported source language.",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.UNSUPPORTED_LANGUAGE, site=site, construct_kind=source.path
+                ),
+            ),
+        )
     # The claim's citation reread has already checked the snapshot and line count.
     text = source_texts[site.file_id]
     try:
@@ -266,36 +318,122 @@ def verify_guard(
                 judgment,
                 decision=Decision.AMBIGUOUS,
                 reason="Ambiguous call occurrence.",
+                diagnostics=(
+                    _occurrence_gap(
+                        R.AMBIGUOUS_OCCURRENCE,
+                        site,
+                        [prop.call_spelling] * len(matches),
+                        edges,
+                    ),
+                ),
             )
         if not matches or not edges:
             return replace(
-                judgment, reason="Source call occurrence and graph disagree."
+                judgment,
+                reason="Source call occurrence and graph disagree.",
+                diagnostics=(
+                    _occurrence_gap(
+                        R.GRAPH_SOURCE_DISAGREEMENT,
+                        site,
+                        [prop.call_spelling] * len(matches),
+                        edges,
+                    ),
+                ),
             )
         guards, supported = matches[0]
         if not supported:
             return replace(
                 judgment,
                 reason="Unsupported enclosing control flow or execution scope.",
+                diagnostics=(
+                    dt.SourceGap(
+                        reason=R.UNSUPPORTED_SYNTAX,
+                        site=site,
+                        construct_kind="enclosing_control_flow",
+                    ),
+                ),
             )
         headers = _Headers(text)
         chain = [headers.condition(node, truth, site.file_id) for node, truth in guards]
     except (SyntaxError, ValueError, RecursionError, tokenize.TokenError) as exc:
-        return replace(judgment, reason=f"Unsupported Python syntax: {exc}")
-    actual = tuple(condition for condition, _ in chain)
+        return replace(
+            judgment,
+            reason=f"Unsupported Python syntax: {exc}",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.UNSUPPORTED_SYNTAX, site=site, construct_kind=str(exc)
+                ),
+            ),
+        )
+    actual = tuple(condition for condition, _, _ in chain)
     if actual != tuple(edges[0].conditions):
-        return replace(judgment, reason="Graph conditions disagree with source syntax.")
+        return replace(
+            judgment,
+            reason="Graph conditions disagree with source syntax.",
+            diagnostics=(
+                dt.AssertionGap(
+                    reason=R.GRAPH_SOURCE_DISAGREEMENT,
+                    site=site,
+                    difference="graph_conditions",
+                    asserted=tuple(edges[0].conditions),
+                    observed=actual,
+                ),
+            ),
+        )
     if actual != prop.conditions:
-        return replace(judgment, reason=_difference(actual, prop.conditions))
+        reason, difference, omitted = _difference(actual, prop.conditions)
+        fact = dt.AssertionGap(
+            site=site,
+            reason=R.GUARD_ASSERTION_INCOMPLETE
+            if omitted
+            else R.GUARD_ASSERTION_INCORRECT,
+            difference=difference,
+            asserted=prop.conditions,
+            observed=actual,
+            omitted_positions=omitted,
+        )
+        return replace(judgment, reason=reason, diagnostics=(fact,))
     if not actual:
-        return replace(judgment, reason="No enclosing lexical guard established.")
+        return replace(
+            judgment,
+            reason="No enclosing lexical guard established.",
+            diagnostics=(
+                dt.SourceGap(
+                    reason=R.NO_ENCLOSING_GUARD, site=site, construct_kind="call"
+                ),
+            ),
+        )
     missing = []
-    for index, (_, lines) in enumerate(chain):
+    facts = []
+    for index, (condition, lines, transition) in enumerate(chain):
         required.update(lines)
         if absent := sorted(lines - covered):
+            position = dt.GuardPosition(_position(index, len(chain)))
+            header = tuple(line for line in absent if line != transition)
+            if header:
+                facts.append(
+                    dt.GuardGap(
+                        reason=R.GUARD_EVIDENCE_MISSING,
+                        site=condition.location,
+                        position=position,
+                        missing_lines=header,
+                    )
+                )
+            if transition in absent:
+                facts.append(
+                    dt.GuardGap(
+                        reason=R.MISSING_BRANCH_TRANSITION,
+                        site=condition.location,
+                        position=position,
+                        missing_lines=(transition,),
+                    )
+                )
             missing.append(f"{_position(index, len(chain))} guard lines {absent}")
     if missing:
         return replace(
-            judgment, reason="Missing evidence for " + ", ".join(missing) + "."
+            judgment,
+            reason="Missing evidence for " + ", ".join(missing) + ".",
+            diagnostics=tuple(facts),
         )
     ids = tuple(
         e.evidence_id
