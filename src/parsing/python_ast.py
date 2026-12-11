@@ -2,13 +2,12 @@
 
 import ast
 import re
-import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from io import StringIO
-from threading import RLock
 
 from src.ingestion.snapshot import ContentSkip, IngestionResult, SkippedEntry
+from src.parsing._ast_worker import ParserWorker
 from src.schemas.repository import (
     CommitRef,
     SourceFile,
@@ -57,17 +56,23 @@ def _validate_source_pair(source_file: SourceFile, text: str) -> SourceFile:
     return validated
 
 
-_PARSER_WARNING_LOCK = RLock()
-
-
 def parse_source_file(
     source_file: SourceFile, text: str, *, max_characters: int = 1_048_576
 ) -> ParseResult:
-    """Parse trusted S1 decoded text using Python 3.11 grammar and a code-point budget.
+    """Parse text from the trusted S1 snapshot using Python 3.11 grammar.
 
-    File consistency cannot establish Git provenance. Admission does not bound
-    CPU, memory or wall-clock time inside Python's parser.
+    Keep the original S1 file/text maps with this unmodified result. Matching
+    metadata and line counts cannot detect same-length or same-line-count source
+    substitution. The worker isolates parser warnings but is not a security
+    sandbox and does not impose a hard memory ceiling.
     """
+    with ParserWorker() as worker:
+        return _parse_file(worker, source_file, text, max_characters)
+
+
+def _parse_file(
+    worker: ParserWorker, source_file: SourceFile, text: str, max_characters: int
+) -> ParseResult:
     if type(max_characters) is not int or max_characters < 0:
         raise ValueError("max_characters must be a nonnegative integer")
     source_file = _validate_source_pair(source_file, text)
@@ -76,24 +81,10 @@ def parse_source_file(
     if re.search(r"[\x00\ud800-\udfff]", text):
         raise ValueError("Unexpected NUL or surrogate in decoded S1 source")
 
-    try:
-        # Python 3.11 warning capture is process-wide. Serialize our contexts.
-        # A virtual filename keeps diagnostics independent of the checkout.
-        with _PARSER_WARNING_LOCK, warnings.catch_warnings(record=True):
-            module = ast.parse(
-                text, filename="<pinned-source>", mode="exec", feature_version=(3, 11)
-            )
-    except SyntaxError as error:
-        # Both error.text and error.msg can include original source tokens.
-        diagnostic = SyntaxDiagnostic(
-            type(error).__name__,
-            error.lineno,
-            error.offset,
-            error.end_lineno,
-            error.end_offset,
-        )
-        return ParseResult(source_file, diagnostic)
-    return ParseResult(source_file, module)
+    outcome = worker.parse(text)
+    if isinstance(outcome, tuple):
+        return ParseResult(source_file, SyntaxDiagnostic(*outcome))
+    return ParseResult(source_file, outcome)
 
 
 @dataclass(frozen=True)
@@ -222,11 +213,14 @@ def _character_index(
 def extract_source_evidence(
     result: ObservationResult, index: int, snapshot: IngestionResult
 ) -> ExtractedSourceEvidence:
-    """Read one occurrence on demand from its trusted S1 snapshot.
+    """Read one occurrence from the original S1 maps paired with the S2 result.
 
     Missing coordinates stay missing. Reversed and empty ranges are invalid for
     the six observed syntax kinds. Consistent metadata and coordinates alone
-    cannot authenticate Git content or a manually constructed observation.
+    cannot authenticate substituted text or independently transported records.
+    Preserve the original maps and unmodified S2 AST together. S2 observations
+    omit names and can miss name-only AST mutations. A definition is static
+    evidence and does not establish runtime execution.
     """
     if not isinstance(result.outcome, tuple):
         raise TypeError("Source evidence requires a completed observation result")
@@ -342,9 +336,9 @@ def _validate_snapshot(snapshot: IngestionResult) -> None:
 
 
 def _observe_file(
-    file: SourceFile, text: str, policy: SnapshotParsePolicy
+    worker: ParserWorker, file: SourceFile, text: str, policy: SnapshotParsePolicy
 ) -> ObservationResult | RejectedFile:
-    parsed = parse_source_file(file, text, max_characters=policy.max_characters)
+    parsed = _parse_file(worker, file, text, policy.max_characters)
     if isinstance(parsed.outcome, (SyntaxDiagnostic, InputSizeExceeded)):
         return RejectedFile(file, parsed.outcome)
     result = observe_structure(
@@ -373,6 +367,13 @@ def parse_snapshot(
     if len(snapshot.files) > policy.max_files:
         raise SnapshotBudgetExceeded("max_files")
     _validate_snapshot(snapshot)
+    with ParserWorker() as worker:
+        return _parse_batch(worker, snapshot, policy)
+
+
+def _parse_batch(
+    worker: ParserWorker, snapshot: IngestionResult, policy: SnapshotParsePolicy
+) -> SnapshotParseResult:
     files: list[ObservationResult | RejectedFile] = []
     admitted = nodes = observations = rejected_visits = 0
     successful = syntax = size = traversal = 0
@@ -382,7 +383,7 @@ def parse_snapshot(
             admitted += len(text)
             if admitted > policy.max_total_characters:
                 raise SnapshotBudgetExceeded("max_total_characters")
-        entry = _observe_file(file, text, policy)
+        entry = _observe_file(worker, file, text, policy)
         if isinstance(entry, RejectedFile):
             if isinstance(entry.reason, SyntaxDiagnostic):
                 syntax += 1

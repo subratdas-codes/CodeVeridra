@@ -17,6 +17,7 @@ from src.ingestion.snapshot import (
 )
 from src.parsing.python_ast import (
     InputSizeExceeded,
+    RejectedFile,
     SnapshotParsePolicy,
     SyntaxDiagnostic,
     TraversalLimitExceeded,
@@ -37,6 +38,28 @@ from src.schemas.repository import (
     SourceLocation,
     read_source_span,
 )
+
+
+def batch_fixture(entries):
+    revision = CommitRef(repo_id="demo", commit="a" * 40)
+    files, texts = {}, {}
+    for path, text in entries:
+        file = SourceFile(
+            revision=revision,
+            path=path,
+            file_id=revision.file_id_for(path),
+            line_count=len(text.splitlines()),
+        )
+        files[file.file_id] = file
+        texts[file.file_id] = text
+    return IngestionResult(
+        revision,
+        files,
+        texts,
+        (),
+        (),
+        IngestionStats(len(files), len(files), 0, 0, sum(map(len, texts.values()))),
+    )
 
 
 @pytest.fixture
@@ -465,6 +488,93 @@ def test_genuine_size_rejection_preserved(mixed_symbol_batch, characters, limit)
         replace(batch, files=(success, valid, *remaining))
     )
     assert result.rejected_files[0] == valid
+
+
+@pytest.mark.parametrize("admitted", [4, 41, 50])
+def test_admitted_character_summary_bounds(mixed_symbol_batch, admitted):
+    batch = mixed_symbol_batch
+    result = extract_snapshot_symbols(
+        replace(batch, stats=replace(batch.stats, admitted_characters=admitted))
+    )
+    assert result.successful_files
+    assert result.rejected_files
+
+
+@pytest.mark.parametrize("admitted", [0, 1, 3])
+def test_admitted_summary_below_physical_line_minimum(mixed_symbol_batch, admitted):
+    batch = mixed_symbol_batch
+    with pytest.raises(ValueError, match="admitted character"):
+        extract_snapshot_symbols(
+            replace(batch, stats=replace(batch.stats, admitted_characters=admitted))
+        )
+
+
+@pytest.mark.parametrize("value", [True, -1, 1.0, "1"])
+def test_invalid_admitted_character_summary(mixed_symbol_batch, value):
+    batch = mixed_symbol_batch
+    with pytest.raises(ValueError, match="admitted character"):
+        extract_snapshot_symbols(
+            replace(batch, stats=replace(batch.stats, admitted_characters=value))
+        )
+
+
+def test_zero_minimum_rejects_positive_summary(file):
+    text = "#" * 50
+    record = file.model_copy(update={"line_count": 1})
+    ingestion = IngestionResult(
+        file.revision,
+        {file.file_id: record},
+        {file.file_id: text},
+        (),
+        (),
+        IngestionStats(1, 1, 0, 0, len(text)),
+    )
+    parsed = parse_snapshot(ingestion, SnapshotParsePolicy(max_characters=10))
+    with pytest.raises(ValueError, match="admitted character"):
+        extract_snapshot_symbols(
+            replace(parsed, stats=replace(parsed.stats, admitted_characters=1))
+        )
+
+
+def test_zero_line_syntax_rejection_fails_atomically(file):
+    result = parse_snapshot(batch_fixture([("a.py", "pass"), ("b.py", "if")]))
+    good, rejected = result.files
+    assert isinstance(rejected, RejectedFile)
+    empty = rejected.source_file.model_copy(update={"line_count": 0})
+    invalid = replace(rejected, source_file=empty)
+    with pytest.raises(ValueError, match="nonempty file"):
+        extract_snapshot_symbols(replace(result, files=(good, invalid)))
+
+
+def test_empty_file_success_and_nonempty_traversal_rejection(file):
+    snapshot = batch_fixture([("empty.py", ""), ("too_deep.py", "pass")])
+    result = parse_snapshot(snapshot, SnapshotParsePolicy(max_nodes=2, max_depth=1))
+    index = extract_snapshot_symbols(result)
+    assert [record.path for record in index.successful_files] == ["empty.py"]
+    (rejected,) = index.rejected_files
+    assert rejected.source_file.path == "too_deep.py"
+    assert rejected.reason == TraversalLimitExceeded("max_depth", 1)
+
+
+def test_empty_file_cannot_have_a_genuine_traversal_rejection(file):
+    parsed = parse_snapshot(batch_fixture([("empty.py", "")]))
+    successful = parsed.files[0]
+    forged = RejectedFile(
+        successful.parsed.source_file,
+        TraversalLimitExceeded("max_nodes", 1),
+        visited_nodes=1,
+    )
+    invalid_stats = replace(
+        parsed.stats,
+        successful_files=0,
+        traversal_rejections=1,
+        retained_nodes=0,
+        retained_observations=0,
+        rejected_node_visits=1,
+    )
+    invalid = replace(parsed, files=(forged,), stats=invalid_stats)
+    with pytest.raises(ValueError, match="Invalid S2 traversal rejection"):
+        extract_snapshot_symbols(invalid)
 
 
 def test_empty_snapshot_symbols(file):

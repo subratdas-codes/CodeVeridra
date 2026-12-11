@@ -5,6 +5,7 @@ import subprocess
 import sys
 import warnings
 from dataclasses import replace
+from threading import Event, Thread
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +17,8 @@ from src.ingestion.snapshot import (
     IngestionStats,
     ingest_snapshot,
 )
+from src.parsing import _ast_worker
+from src.parsing._ast_worker import ParserWorker, ParserWorkerError
 from src.parsing.python_ast import (
     ExtractedSourceEvidence,
     InputSizeExceeded,
@@ -85,23 +88,22 @@ def test_syntax_failure_preserves_identity_and_parser_positions(source, kind):
 
 def test_filename_grammar_and_redaction():
     record = file_record(1)
-    error = SyntaxError("sensitive token", (record.path, 1, 2, "sensitive line"))
-    with patch("src.parsing.python_ast.ast.parse", side_effect=error) as parser:
-        result = parse_source_file(record, "pass")
-    parser.assert_called_once_with(
-        "pass", filename="<pinned-source>", mode="exec", feature_version=(3, 11)
-    )
+    result = parse_source_file(record, "type sensitive = int")
     assert result.source_file == record
-    assert result.outcome == SyntaxDiagnostic("SyntaxError", 1, 2, None, None)
+    assert isinstance(result.outcome, SyntaxDiagnostic)
+    assert result.outcome.kind == "SyntaxError"
     assert "sensitive" not in repr(result)
 
 
-@pytest.mark.parametrize("policy", ["always", "error"])
+@pytest.mark.parametrize("policy", ["always", "ignore", "error"])
 def test_parser_warning_provenance_and_restoration(tmp_path, monkeypatch, policy):
     monkeypatch.chdir(tmp_path)
     record = file_record(1, "fixture.py")
     (tmp_path / record.path).write_text("# UNPINNED_MARKER\n", encoding="utf-8")
     source = r"value = '\q'"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        expected = ast.dump(ast.parse(source), include_attributes=True)
     with warnings.catch_warnings(record=True) as outside:
         warnings.simplefilter(policy)
         filters = warnings.filters
@@ -113,22 +115,7 @@ def test_parser_warning_provenance_and_restoration(tmp_path, monkeypatch, policy
         assert warnings.filters is filters
         assert warnings.showwarning is showwarning
         assert not outside
-        if policy == "always":
-            assert isinstance(result.outcome, ast.Module)
-            assert result.outcome.body[0].value.value == r"\q"
-            warnings.warn("outer warning", UserWarning, stacklevel=1)
-            assert [str(item.message) for item in outside] == ["outer warning"]
-        else:
-            with pytest.raises(SyntaxError) as expected:
-                ast.parse(source, filename="<reference>")
-            error = expected.value
-            assert result.outcome == SyntaxDiagnostic(
-                "SyntaxError",
-                error.lineno,
-                error.offset,
-                error.end_lineno,
-                error.end_offset,
-            )
+        assert ast.dump(result.outcome, include_attributes=True) == expected
 
 
 def test_formatter_cannot_print_working_tree_line(tmp_path, monkeypatch, capsys):
@@ -138,10 +125,17 @@ def test_formatter_cannot_print_working_tree_line(tmp_path, monkeypatch, capsys)
     monkeypatch.chdir(tmp_path)
     record = file_record(1, "unpublished.py")
     (tmp_path / record.path).write_text("# UNPINNED_MARKER\n", encoding="utf-8")
-    with warnings.catch_warnings():
+    with (
+        warnings.catch_warnings(),
+        patch.object(subprocess, "Popen", wraps=subprocess.Popen) as launch,
+    ):
         warnings.simplefilter("always")
         monkeypatch.setattr(warnings, "showwarning", display)
         result = parse_source_file(record, r"value = '\q'")
+    args, options = launch.call_args
+    assert args[0] == [sys.executable, "-I", "-S", "-B", str(_ast_worker._SCRIPT)]
+    assert options["cwd"] == _ast_worker._SCRIPT.parent != tmp_path
+    assert options["shell"] is False and set(options["env"]) <= {"SystemRoot"}
     assert isinstance(result.outcome, ast.Module)
     assert capsys.readouterr().err == ""
 
@@ -155,9 +149,170 @@ def test_exact_unicode_and_zero_boundaries():
     )
 
 
+def test_unrelated_thread_warning_during_exchange(monkeypatch):
+    ready, emitted = Event(), Event()
+    original = ParserWorker._exchange
+
+    def exchange(worker, payload):
+        ready.set()
+        assert emitted.wait(5)
+        return original(worker, payload)
+
+    def other_thread():
+        if ready.wait(5):
+            warnings.warn("unrelated marker", UserWarning, stacklevel=1)
+            emitted.set()
+
+    monkeypatch.setattr(ParserWorker, "_exchange", exchange)
+    with warnings.catch_warnings(record=True) as caller:
+        warnings.simplefilter("always")
+        filters, hook = warnings.filters, warnings.showwarning
+        thread = Thread(target=other_thread)
+        thread.start()
+        try:
+            result = parse_source_file(file_record(1), r"marker = '\q'")
+        finally:
+            thread.join(6)
+        assert isinstance(result.outcome, ast.Module)
+        assert warnings.filters is filters and warnings.showwarning is hook
+        assert [str(w.message) for w in caller] == ["unrelated marker"]
+
+
+def test_worker_literal_and_coordinate_fidelity():
+    source = (
+        "é = [b'\\x00\\xff', 1e999, 2.5j, ..., None, False, '\\ud800',\r\n"
+        + "0x"
+        + "f" * 4300
+        + "]\r"
+        + "def f(a, *, b): return {**a}\n"
+    )
+    expected = ast.parse(source)
+    result = parse_source_file(file_record(3), source).outcome
+    for a, b in zip(ast.walk(expected), ast.walk(result), strict=True):
+        assert type(a) is type(b)
+        assert [getattr(a, k) for k in a._attributes] == [
+            getattr(b, k) for k in b._attributes
+        ]
+        if isinstance(a, ast.Constant):
+            assert type(a.value) is type(b.value)
+            assert a.value == b.value
+    assert result.body[1].args.kw_defaults == [None]
+    assert result.body[1].body[0].value.keys == [None]
+
+
+@pytest.mark.parametrize("source", ["+" * 1200 + "1", "pass;" * 4096])
+def test_deep_and_wide_worker_trees(source):
+    expected = ast.parse(source)
+    result = parse_source_file(file_record(1), source).outcome
+    assert [type(n) for n in ast.walk(result)] == [type(n) for n in ast.walk(expected)]
+
+
+def test_structural_round_trip_and_shared_operators():
+    source = """@dec(arg)
+async def f(a: T, /, *args, b, **kwargs) -> U:
+    async with ctx(a) as data:
+        match data:
+            case {"k": [first, *rest]} if b:
+                return [x + 1 + a for x in rest if x]
+"""
+    module = parse_source_file(file_record(len(source.splitlines())), source).outcome
+    assert ast.dump(module, include_attributes=True) == ast.dump(
+        ast.parse(source), include_attributes=True
+    )
+    first, second = [n for n in ast.walk(module) if isinstance(n, ast.Add)]
+    assert first is second
+
+
+def test_blocked_request_write_times_out_and_closes(tmp_path, monkeypatch):
+    script = tmp_path / "idle_worker.py"
+    script.write_text("import time\ntime.sleep(30)\n", encoding="ascii")
+    monkeypatch.setattr(_ast_worker, "_SCRIPT", script)
+    monkeypatch.setattr(_ast_worker, "_TIMEOUT", 0.5)
+    worker = ParserWorker()
+    with pytest.raises(ParserWorkerError, match="timed out"), worker:
+        worker.parse("#" * (2 * 1024 * 1024))
+    assert worker.process.returncode is not None
+    assert worker.process.stdin.closed and worker.process.stdout.closed
+
+
+def test_snapshot_reuses_one_launched_worker(monkeypatch):
+    processes = []
+    start = ParserWorker._start
+
+    def track(worker):
+        start(worker)
+        processes.append(worker.process)
+
+    monkeypatch.setattr(ParserWorker, "_start", track)
+    snapshot = batch_fixture([("b.py", "class B: pass"), ("a.py", "def a(): pass")])
+    first, second = (parse_snapshot(snapshot) for _ in range(2))
+    assert len(processes) == 2 and all(p.returncode == 0 for p in processes)
+    assert [item.parsed.source_file.path for item in first.files] == ["a.py", "b.py"]
+    assert [item.outcome for item in first.files] == [
+        item.outcome for item in second.files
+    ]
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "import time; time.sleep(6)",
+        "raise SystemExit(7)",
+        "send(b'not a reply')",
+        "send(b'A\\n[\"NotAnAst\",[],[]]\\n')",
+        "send(b'A\\n[\"Module\",[42,[]],[]]\\n')",
+        "send(b'S\\n[\"private marker\",1,1,1,1]')",
+        "sys.stdout.buffer.write(struct.pack('!4sI', b'CVA1', 2**31)); sys.stdout.buffer.flush()",
+    ],
+    ids=[
+        "timeout",
+        "crash",
+        "malformed",
+        "unknown-type",
+        "bad-field",
+        "bad-diagnostic",
+        "oversize",
+    ],
+)
+def test_worker_fault_is_sanitized_and_reaped(tmp_path, monkeypatch, action):
+    script = tmp_path / "fixture_worker.py"
+    script.write_text(
+        "import struct, sys\n"
+        "def send(data):\n"
+        "    sys.stdout.buffer.write(struct.pack('!4sI', b'CVA1', len(data)) + data)\n"
+        "    sys.stdout.buffer.flush()\n"
+        "_, size = struct.unpack('!4sI', sys.stdin.buffer.read(8))\n"
+        "sys.stdin.buffer.read(size)\n" + action,
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_ast_worker, "_SCRIPT", script)
+    if "sleep" in action:
+        monkeypatch.setattr(_ast_worker, "_TIMEOUT", 0.5)
+    worker = ParserWorker()
+    with (
+        pytest.raises(
+            ParserWorkerError, match="timed out" if "sleep" in action else "failed"
+        ),
+        worker,
+    ):
+        worker.parse("private marker")
+    assert worker.process.returncode is not None
+    assert worker.process.stdin.closed and worker.process.stdout.closed
+
+
+def test_multibyte_transport_limit_precedes_launch(monkeypatch):
+    monkeypatch.setattr(_ast_worker, "_REQUEST_LIMIT", 4)
+    with (
+        patch.object(ParserWorker, "_start") as start,
+        pytest.raises(ParserWorkerError, match="transport limit"),
+    ):
+        parse_source_file(file_record(1), "#💳")
+    start.assert_not_called()
+
+
 def test_size_rejection_precedes_parser():
     record = file_record(1)
-    with patch("src.parsing.python_ast.ast.parse") as parser:
+    with patch.object(ParserWorker, "_start") as parser:
         result = parse_source_file(record, "é()", max_characters=2)
     parser.assert_not_called()
     assert result.source_file == record
@@ -202,7 +357,7 @@ def test_invalid_decoded_handoff(text):
 def test_internal_failure_propagates():
     with (
         patch(
-            "src.parsing.python_ast.ast.parse",
+            "src.parsing.python_ast.ParserWorker.parse",
             side_effect=RuntimeError("parser failed"),
         ),
         pytest.raises(RuntimeError, match="parser failed"),
@@ -534,7 +689,7 @@ def test_one_file_character_admission_precedes_parser():
     result = parse_snapshot(snapshot, policy)
     assert result.stats == SnapshotParseStats(1, 0, 0, 0, 3, 5, 1, 0)
     assert extract_source_evidence(result.files[0], 0, snapshot).fragment == "é()"
-    with patch("src.parsing.python_ast.ast.parse") as parser:
+    with patch.object(ParserWorker, "_start") as parser:
         with pytest.raises(SnapshotBudgetExceeded, match="max_total_characters"):
             parse_snapshot(snapshot, replace(policy, max_total_characters=2))
         parser.assert_not_called()
@@ -627,7 +782,7 @@ def test_preflight_checks_every_pair_before_parsing():
         replace(snapshot, source_texts={**snapshot.source_texts, key: text})
         for text in (None, "\n\n", "#\0")
     )
-    with patch("src.parsing.python_ast.parse_source_file") as parser:
+    with patch.object(ParserWorker, "_start") as parser:
         for item in invalid:
             with pytest.raises((ValueError, TypeError)):
                 parse_snapshot(item)

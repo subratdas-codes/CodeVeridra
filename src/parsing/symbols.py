@@ -79,7 +79,13 @@ def _scoped_children(
 
 
 def extract_file_symbols(result: ObservationResult) -> tuple[CodeSymbol, ...]:
-    """Extract definitions from one unmodified, successfully observed S2 module."""
+    """Extract static definitions from the original, unmodified S2 AST.
+
+    Keep the source maps from the same S1 ingestion paired with this result.
+    Structural observations omit names and cannot detect every name-only AST
+    mutation. Independently transported ASTs need additional content binding.
+    Extracted definitions do not establish runtime execution.
+    """
     if not isinstance(result, ObservationResult) or not isinstance(
         result.outcome, tuple
     ):
@@ -218,6 +224,12 @@ def extract_snapshot_symbols(parsed: SnapshotParseResult) -> SnapshotSymbols:
     ):
         raise TypeError("Expected immutable S2 file and skip inventories")
     stats = parsed.stats
+    if (
+        not isinstance(stats, SnapshotParseStats)
+        or type(stats.admitted_characters) is not int
+        or stats.admitted_characters < 0
+    ):
+        raise ValueError("Invalid S2 admitted character total")
     if not isinstance(stats, SnapshotParseStats) or any(
         type(n) is not int or n < 0 for n in vars(stats).values()
     ):
@@ -230,6 +242,7 @@ def extract_snapshot_symbols(parsed: SnapshotParseResult) -> SnapshotSymbols:
     previous_path = ""
     reasons: Counter[type] = Counter()
     nodes = observations = rejected_visits = 0
+    minimum_admitted = 0
     for entry in parsed.files:
         if isinstance(entry, RejectedFile):
             file = entry.source_file
@@ -253,7 +266,12 @@ def extract_snapshot_symbols(parsed: SnapshotParseResult) -> SnapshotSymbols:
         previous_path = file.path
         file_ids.add(file.file_id)
         if isinstance(entry, RejectedFile):
-            reasons[_rejection_category(entry)] += 1
+            category = _rejection_category(entry)
+            if category is SyntaxDiagnostic and file.line_count == 0:
+                raise ValueError("Syntax rejection requires a nonempty file")
+            if category in (SyntaxDiagnostic, TraversalLimitExceeded):
+                minimum_admitted += file.line_count
+            reasons[category] += 1
             rejected_visits += entry.visited_nodes
             rejected.append(entry)
             continue
@@ -268,6 +286,7 @@ def extract_snapshot_symbols(parsed: SnapshotParseResult) -> SnapshotSymbols:
                 raise ValueError("Duplicate repository symbol ID")
             symbols[symbol.symbol_id] = symbol
         successful.append(file)
+        minimum_admitted += file.line_count
     expected = SnapshotParseStats(
         len(successful),
         reasons[SyntaxDiagnostic],
@@ -280,6 +299,10 @@ def extract_snapshot_symbols(parsed: SnapshotParseResult) -> SnapshotSymbols:
     )
     if stats != expected:
         raise ValueError("S2 statistics disagree with file inventory")
+    if stats.admitted_characters < minimum_admitted or (
+        minimum_admitted == 0 and stats.admitted_characters != 0
+    ):
+        raise ValueError("S2 admitted character total is inconsistent")
     return SnapshotSymbols(
         revision,
         MappingProxyType(symbols),
