@@ -515,3 +515,12 @@ The consolidated suite covered historical pinned Git provenance, Unicode and mix
 ## S3.5D.3 · Final audit and conditional publication
 
 Final audit began on feature/knowledge-graph at 97e1be6ddc7804708f8b340eb401f400b41a8a34 with an empty index and only the six approved working-tree paths. The production and test files match the accepted S3.5D.2C state; only this audit entry was added afterward. R5 remains on the dedicated isolated worker path; R7 enforces the strict admitted-character lower bound and zero-line syntax rejection; R8 continues to state the source/AST trust boundary and that static symbols do not prove execution. Reported worker and aggregate coverage explicitly exclude subprocess execution. No schema or dependency paths changed. The scoped credential-pattern scan over all six approved files, including the untracked worker, found no matches; `.env` was not read. PR #2 was verified open with `develop` as base. Ruff lint, formatting and staged whitespace checks are recorded at publication.
+
+
+## S2-HF1 · Windows AST worker filesystem isolation
+
+A Windows team member reproduced five cache files (1,039,108 bytes total) under a literal %SystemDrive% directory with the previous worker environment. Six local probes produced no files. Verification of the exact artifact on the reporting machine remains pending.
+
+Each worker now uses a private temporary working directory outside the project. Snapshot parsing reuses the directory and process sequentially. Windows children receive SystemRoot, SystemDrive and ProgramData plus private TEMP and TMP paths. The absolute script path, isolated interpreter flags, warning policy, protocol and deadlines are preserved. Cleanup follows worker termination and reaping. This change addresses relative writes and does not provide OS-level containment.
+
+Regression tests exercise the launch allowlist, startup and exchange failures, cleanup, snapshot reuse and a synthetic relative cache write. On the reporting machine, repeat the original disposable-directory reproduction and the corrected launch, comparing filenames, sizes and checkout status without opening cache databases.
