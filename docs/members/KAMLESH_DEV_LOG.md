@@ -1322,3 +1322,299 @@ The mock lookup requires a caller with an independently established exact produc
 ### K5 proposal only — budget-aware self-correction
 
 Budget ko prepaid plan samjho. Pehle existing proof check karo. Agar obligation already supported hai toh call ka cost zero hai. Har manual action ke baad history serialize karo. Next orchestration milestone should use the approved per-obligation limit and an ordered action policy over structured gaps. Track obligation, action, target, pinned revision and verified support. An ID newly found but irrelevant is no progress. Stop when established support is reached, applicable authorized unavailability is established, no useful novel step remains, or budget is exhausted. The current runtime capability still leaves runtime gaps open. Ask Dinesh for a fresh version linked to the original when verified evidence warrants a revision. Proposed files are `src/eere/correction.py` and `tests/eere/test_correction.py`. Test zero budget with direct support, exact budget boundary, duplicates, irrelevant new evidence, pinned revision mismatch, consecutive attempt numbers, answer lineage, and explicit stop reasons. Implementation requires a new approval.
+
+## K5.1 — Budget management and stopping conditions
+
+Kamlesh approved K4 and authorized K5.1. Branch feature/eere-evaluation, HEAD f8bc1ed0fddccd95e817d7e22ef9ce8248ada9fd, empty index and clean starting tree were verified. The existing Python 3.11 offline environment reproduced 953 baseline passes.
+
+### Theory in simple Hinglish
+
+Budget prepaid balance jaisa hai. Billing question ke do alag obligations hain. Ek poochta hai kaunse guards `send()` ko control karte hain. Doosra poochta hai kya particular job mein `send()` chala. Dono ka budget alag count hota hai. Direct citations se guard already verified hai toh zero remaining budget par bhi `SATISFIED` milega. Runtime kehne ke liye genuine execution proof chahiye. Static lines ya provider ki declaration se runtime status `MISSING` hi rehta hai.
+
+Ek read execute hui aur incomplete span mila, toh count 1 hai. Plan banane, invalid input reject karne ya skipped action se count 0 rehta hai. Limit 2 par pehli actual read ke baad 1 bachta hai. Doosri actual read bhi fail ho toh result `MISSING`, decision `BUDGET_EXHAUSTED`. Agar pehli read ke baad budget bacha hai lekin kisi action ke liye required identity nahi hai, decision `NO_ELIGIBLE_ACTION`. Defined authoritative absence would be a separate terminal status. Current approved K3 projection does not establish it.
+
+```python
+state = assess_recovery_budget(
+    context, guard_id, max_recovery_attempts=2,
+    action_eligible=plan is not None, history=saved,
+)
+remaining = state.remaining_attempts
+```
+
+Pehli line existing pinned K2/K3 context aur guard obligation leti hai. Agli line total attempt ceiling deti hai. Uske baad strict boolean batata hai ki caller ka plan eligible hai. History mein actual K4 results hote hain. Last line limit se valid attempt count subtract karti hai. Assessment khud koi budget reserve ya provider call nahi karti.
+
+### Code walkthrough and decisions
+
+| Lines in correction.py | Hinglish walkthrough |
+| --- | --- |
+| 13–23 | Enum decision ko machine-readable banata hai. Mapping sirf current K3 ke terminal status ko terminal budget decision mein translate karti hai. Historical status se existing support ya authority assume nahi hoti. |
+| 28–40 | Frozen assessment current scope, selected history scope, shared result, ceiling aur used count hold karti hai. Remaining budget calculation simple subtraction hai. Shared result apne existing mutable list fields rakhta hai. Counts assessment ke time ka snapshot hain. |
+| 43–66 | Function ek obligation assess karta hai. Strict integer check `True` ko budget banne se rokta hai. Eligibility boolean hai. `SuppliedHistory` ka scope aur tuple shape pehle check hote hain. |
+| 68–84 | Existing K3 projection query, revision, review, obligations, evidence aur history revalidate karti hai. Full history validate hoti hai, including unrelated obligation records. Unknown selected obligation reject hota hai. |
+| 85–95 | Only selected obligation ka validated record uthao. `len(attempts)` actual recorded executions count karta hai. Existing shared check consecutive numbering aur ceiling enforce karta hai. |
+| 97–104 | Verified terminal status ko first priority do. Open obligation ke liye exact exhaustion check karo. Budget bacha ho toh eligibility se `NO_ELIGIBLE_ACTION` ya `MAY_ATTEMPT` decide karo. |
+| 106–122 | Current review ka status, support aur reason use karo. Previous history se attempt records carry karo. Current answer aur selected history scope independently visible hain. Shared result constructor numbering aur status rules preserve karta hai. |
+
+K4 may produce support on a separate revised answer or candidate review. K5.1 needs the reviewed context that actually establishes that support. A historical `SATISFIED` label can carry attempts but cannot upgrade an open original answer on its own. Current review wins even when budget is already spent. Previous-answer history is accepted only through the existing K3 lineage checks. Caller supplies the configured ceiling. The project Settings layer owns its 0–10 policy, while the assessment and shared validation honor a nonnegative integer supplied explicitly.
+
+Per assessment, beyond K3, finding the requested result scans O(O) current obligations and O(H) historical results. Constructing the shared result uses O(A + E) time and space for A selected attempts and E evidence IDs in those attempts and current support. Count arithmetic is O(1). Existing K3 validation for the whole pinned context and history adds its own source and evidence checks. This is accounting for a validated K4 history, not attestation of externally fabricated attempts. The shared attempt target is opaque. The current scope, obligation, referenced evidence, and lineage are checked by existing validators.
+
+### Actual failures and verification
+
+The first focused run returned 28 passes and two failures in negative test expectations. The evidence test used an invalid-format ID, so Pydantic rejected it before the inventory check. A well-formed absent ID now tests the unknown-evidence boundary. The revision test expected different error wording. It now asserts the existing review identity error. No validator was weakened. The final focused suite covers direct support at zero budget, planning and skipped actions, K4 failed execution counting, exact exhaustion, per-obligation isolation, previous-answer lineage, malformed histories and budgets, foreign revisions, and runtime status restrictions.
+
+| Offline run | Passed |
+| --- | ---: |
+| Focused K5.1 | 30 |
+| Previous K1–K4 and R6 EERE files | 615 |
+| K4 recovery subset | 106 |
+| Shared integration | 19 |
+| All EERE | 645 |
+| Full repository with EERE coverage | 983 |
+
+Runs overlap. The full suite included all 15 R6 tests. All final runs reported zero failures, skips, xfails, and deselections. Existing Python 3.11 with sync, dotenv loading by uv, downloads and dependency resolution disabled for offline execution. Ruff lint, format check for 47 files, and Git whitespace passed. EERE coverage: 1,854/1,859 statements (99.73%) and 690/698 branches (98.85%). correction.py: 48/48 statements and 14/14 branches. The prior misses in diagnosis, guards, recovery and verification remain. Coverage of the stop decision does not demonstrate authoritative unavailability. Current K3 supplies no such evidence.
+
+Historical S1–S3 Unicode replay, K1 Unicode question grammar, graph occurrence conventions, Dinesh's retrieval and versioned-answer handoff, and an approved runtime producer contract remain open integration dependencies. K5.1 accepts caller-provided eligibility and does not reserve per-call capacity. The caller must reassess updated history after each actual execution. There is no concurrent coordination protocol.
+
+### Interview questions
+
+- **Can a zero-budget obligation still be satisfied?** Haan. If the current K2/K3 review already establishes support, no recovery call is needed.
+- **Does a failed provider call consume budget?** Haan. Actual call execute hui. No-plan, skipped, and rejected preflight have no new attempt.
+- **Why reject an over-budget history rather than clamp remaining to zero?** Clamp an inconsistent historical record hide karega. Validation should surface it.
+- **Can an old success mark the current draft satisfied?** Only current reviewed support establishes satisfaction. Preserve the prior attempt and verify the answer version that uses the recovered evidence.
+- **Why separate no eligible action from unavailable?** Pehla describes the current action plan. Doosra would require independent evidence of absence.
+
+### K5.2 proposal only — Detect repeated work and lack of progress
+
+Revisiting the same clerk with the same question and same records burns budget without advancing the case. A different receipt number also gives no benefit if it is irrelevant. Propose a pure progress assessment over a caller-supplied action, canonical target, pinned revision and obligation, before/after K5.1 snapshots, and validated K4 attempts. Track repeated action/target pairs separately from newly verified support. Treat irrelevant finds and repeated evidence IDs as insufficient by themselves. Cover empty and failed results, a novel target, duplicate attempts, new but irrelevant IDs, verified support on a valid new answer, and stale-scope inputs. Define the no-progress policy before wiring automatic action selection or any iterative loop. Implementation requires explicit approval.
+
+
+## K5.2 — Duplicate attempt prevention and progress detection
+
+Kamlesh approved K5.1 and authorized K5.2. The starting branch was feature/eere-evaluation at f8bc1ed0fddccd95e817d7e22ef9ce8248ada9fd with an empty index and the three approved K5.1 working-tree paths. The existing offline environment reproduced 983 baseline tests.
+
+### Theory in simple Hinglish
+
+Courier counter pe receipt ke chaar parts dekho: kaunse snapshot ka case, kaunsi requirement, kaunsa action, aur exact target kya tha. Same counter aur same tracking ID ki executed receipt history mein hai toh duplicate match milega. Form draft, skipped request aur failed preflight ki execution receipt nahi hoti. Provider tak request gayi aur error mila, toh execution hui, isliye receipt count hoti hai. Source range badal gaya ya search ka hit limit badal gaya toh request different hai.
+
+Progress ke liye nayi receipt aur actual resolution alag check karte hain. Billing ke liye highest retrieval score wala snippet agar lines 6–7 se hai, toh woh naya candidate ho sakta hai. Guards verify karne ke liye K2 ko correct pinned span check karna hoga. Conditional alternative ka support track hota hai, lekin jab tak competition resolve nahi hoti, woh established obligation support nahi ban jata. Ek assertion verify hui aur doosri open hai toh verified partial progress recording hoti hai. Agar pehle verified assertion baad ki answer version mein kho gayi, regression record hoti hai.
+
+```python
+repeat = assess_duplicate_attempt(
+    context, guard_id, plan, max_recovery_attempts=2, history=saved,
+)
+delta = compare_recovery_progress(
+    before, after, guard_id, max_recovery_attempts=2,
+    before_history=old, after_history=new,
+)
+```
+
+Pehli call caller ka K4 plan leti hai. History validated hone ke baad `matching_attempt_numbers` batata hai kaunse actual calls equivalent the. Yeh retry approval decide nahi karta. Doosri call same pinned obligation par K2/K3 before aur after replay karti hai. Attempt history ka existing prefix exact preserve hona chahiye. `delta.kind` result batata hai, aur candidate IDs aur assertion counts batate hain kya change hua. Dono functions koi recovery action execute nahi karte.
+
+### Code walkthrough
+
+| correction.py lines | Hinglish explanation |
+| --- | --- |
+| 144–172 | Frozen `ActionTarget` revision, obligation, action aur typed selector rakhta hai. Tuple adapters current K4 target formats decode karte hain. |
+| 175–214 | READ validates file path, hash and inclusive range. FOLLOW caller, source location aur spelling rakhta hai. SEARCH actual request text aur hit limit compare karta hai. RUN producer, run aur record ID compare karta hai. Repository and full revision sab ke liye verify hote hain. JSON whitespace/key order aur operationally irrelevant answer/slot wrapper fields match ko affect nahi karte. |
+| 217–269 | Budget aur executed history K5.1 se validate hote hain. Proposed plan current query, answer and obligation se match hona chahiye. History scan equivalent attempt numbers recorded order mein return karta hai. Budget evidence status ko original K2 replay se verify kiya jata hai. |
+| 272–292 | Progress categories candidate discovery, conditional support, verified support, satisfaction, regression aur unchanged ko separate rakhti hain. Both budget snapshots before/after scope aur validated results retain karti hain. |
+| 294–336 | Verified assertion key source owner, site, spelling aur symbol or ordered guards se banti hai. Answer IDs, citation IDs aur display fragment wording key ka part nahi hain. Conflicting rows verified set se bahar rehti hain. Conditional rows alag set mein jati hain. Ordered dictionaries citation/graph IDs discover karte hain. |
+| 339–389 | Same pinned question aur exact obligation chahiye. Same answer ID par answer content and parent stable rehta hai. Revised answer directly before version ka child hona chahiye. Budget/history dono sides validate hote hain. No dropped or rewritten attempts. K2 replay checks semantic support so a structurally valid fabricated leaf cannot promote a short citation. |
+| 391–439 | Before evidence aur prior found IDs known set banate hain. Newly appended attempts aur linked claim citations candidate IDs de sakte hain. Set differences gained/lost verified assertions calculate karte hain. Loss gets priority, then new satisfaction, verified progress, conditional support, then candidates only. Extra citation IDs, graph candidates or retrieval score khud verified progress nahi banate. |
+
+### Complexity and limitations
+
+For A recorded attempts and T total serialized target bytes, duplicate matching costs O(A + T) time and O(M + t) extra space, where M is the matching attempt count and t is the largest parsed target. The validated K5.1/K3 handoff and K2 replay have separate costs. For progress, beyond those checked handoffs, let A count attempts, T their target bytes, R the rows for the two obligation snapshots, X their review conflicts, and E the evidence inventory entries and candidate, citation, support, and graph references visited. The scans and hash set differences are expected O(A + T + R + X + E), plus hashing structured assertion keys including their guard sequences. The collected sets and output require O(R + X + E) working space, plus the parsed target at a time and output snapshots. K2 replays each pinned context without invoking a provider.
+
+Duplicate identity is a fact about validated history. It is not an automatic veto, a reservation, or evidence that conditions stayed unchanged. Search keys keep query scope validated but deliberately ignore the answer and claim/slot wrapper when the operational request is equivalent. Attempt lifetime and authorization across changed evidence contexts are later policy. Progress describes change between reviewed snapshots. It does not attribute that change to a particular attempt. Candidate-only covers irrelevant and otherwise unverified evidence where K2 does not justify stronger attribution. Current K3 does not establish authoritative unavailability. Runtime execution stays MISSING under the existing contract.
+
+Historical S1–S3 Unicode replay, K1 Unicode grammar, graph occurrence conventions, Dinesh's production retrieval and versioned-answer handoff, and a separately approved authoritative runtime contract remain pending.
+
+### Errors, fixes, and verification
+
+The first focused run showed 47 passes and four failures. The fixture helper was attaching the guard slot to a second, unrelated billing claim. That left an unintended open row, hid the search plan, and masked the expected satisfaction transition. The forged-support test also assumed billing had one claim. The test revision helper now attaches the guard slot only to matching guard text, and the forged fixture retains the other original claim. Ruff flagged an unused test import, which was removed. The final tests also cover a stale read file embedded within an otherwise current plan.
+
+| Offline run | Passed |
+| --- | ---: |
+| Approved K5.1 baseline, before edits | 983 |
+| Focused K5.1 and K5.2 | 52 (30 original, 22 new) |
+| Original K5.1 alone | 30 |
+| Committed K1–K4 and R6 EERE regressions | 615 |
+| All EERE | 667 |
+| Shared integration | 19 |
+| Full repository with EERE coverage | 1,005 |
+
+Runs overlap. Final runs reported zero failures, skips, xfails, and deselections. EERE coverage was 2,014/2,019 statements (99.75%) and 758/766 branches (98.96%). correction.py was 208/208 statements and 82/82 branches. The previous coverage misses outside correction.py remain. Ruff lint, formatting (47 files), and Git whitespace checks passed. The work used the existing offline Python environment without dependency changes.
+
+### Interview questions
+
+- **Failed lookup ko duplicate match kyun milta hai?** Because the lookup executed and its attempt identity was recorded. A skipped lookup has no such attempt.
+- **Why does fixing a graph binding sometimes establish progress with no new source citation ID?** K2 replays the call association with the updated pinned graph and the existing source. The newly verified assertion is the progress.
+- **Can a higher score establish the guard?** Nahi. Score ranks candidates. K2 decides whether the source and graph establish the assertion.
+- **Why replay the verifier after structural validation?** A caller can make the report internally consistent around a wrong judgment. Replay checks the actual supporting source and pinned graph.
+- **Would you block a repeated action after an upstream evidence update?** The matcher can report the duplicate. Authorization to retry in a changed context belongs to an explicit later policy.
+
+### K5.3 proposal only — One caller-selected recovery step
+
+Ek authorized step ko transaction ki tarah socho. First validate scope and budget, then inspect the duplicate match. A caller-provided policy could approve or skip the named action for the current evidence context. Execute at most one already-selected K4 action and preserve the actual attempt in history. Compare the resulting candidate review with the old reviewed state and return its progress and stopping decision. Proposed tests cover direct support and zero budget, skipped duplicates, a justified changed-context retry, provider failure, verified progress and regression, and rejected stale scope before any external call. Automatic action selection and iterative orchestration require separate approval. No K5.3 code was added.
+
+
+## K5.3 — Controlled recovery execution
+
+Kamlesh approved K5.2 and authorized one caller-selected K4 action per K5.3 call. Verified feature/eere-evaluation, HEAD f8bc1ed0fddccd95e817d7e22ef9ce8248ada9fd, empty index, and three existing local K5 paths. The offline baseline reproduced 1,005 passes before editing.
+
+### Theory in simple Hinglish
+
+Bank counter par ek transfer approve karne se pehle account, balance, transaction details aur duplicate receipt check karte hain. K5.3 mein account ka equivalent pinned query, revision, answer version aur obligation hai. K5.1 budget check karta hai. K5.2 batata hai ki exactly yeh target pehle execute hua tha ya nahi. K4 ek action chalata hai aur attempt record karta hai. Callback fail bhi ho toh call hui thi, isliye ek attempt count hota hai. Planning, invalid request, zero budget aur duplicate skip attempt count nahi badhate.
+
+For billing, read plan ka target lines 2–4 ho sakta hai. EERE re-verification se guards support hote hain aur separate candidate answer accept hota hai. Lines 6–7 ka retrieval sirf candidate ho sakta hai. A graph follow can support the selected call target while invalidating an already verified guard on the same occurrence. In that case K5.3 reports the attempted improvement and the guard regression, keeps the original accepted graph and answer, and retains the actual attempt. A runtime observation remains separate from verified execution evidence.
+
+```python
+result = execute_recovery_step(
+    context, guard_id, read_plan,
+    max_recovery_attempts=2, history=prior_history,
+)
+```
+
+Pehli line action select nahi karti. Caller already checked `read_plan` deta hai. Keyword arguments total per-obligation ceiling aur previous executed attempts dete hain. Output mein accepted context, updated history/budget, raw K4 observation, before/after verification aur receipt milti hai. Agla action is function ke bahar decide hoga.
+
+### Line-by-line walkthrough
+
+| correction.py lines | Hinglish explanation |
+| --- | --- |
+| 477–513 | Outcome enum stop, duplicate, rejected authorization, execution, provider failure aur regression ko separate karta hai. Frozen receipt actual K4 attempt ko query/answer scope aur evidence key se link karti hai. Explicit retry object previous receipt aur prior reviewed context carry karta hai. |
+| 516–523 | Exact same caller-selected action ka K4 plan regenerate hota hai. Arbitrary file range, request or occurrence callback tak nahi pahunchta. |
+| 526–557 | Evidence key reviewed claim citations se banti hai. READ also checks targeted text availability. FOLLOW also records the matching graph occurrence edges. SEARCH uses relevant reviewed citations, so merely wrapping the same claims in a fresh answer ID does not create a change. Runtime lookup ke liye current contract koi verified changed-evidence key support nahi karta. |
+| 560–585 | Retry proof latest equivalent executed attempt aur same target se match hona chahiye. Scope verify karo, old and current K2/K3 states compare karo, old plan ka target receipt se match karo, aur old evidence key reproduce karo. Verified difference ke bina retry reject hoti hai. |
+| 588–594 | History ko obligation ID se index karo. Selected result update hota hai. Unrelated results aur unka order preserve hota hai. |
+| 596–629 | K4 candidates verified inventory mein inspectable rehte hain. READ/SEARCH versioned candidate answer carry karte hain. FOLLOW same answer ke saath candidate graph reconstruct karta hai. K3 diagnosis candidate review se nikalti hai. |
+| 632–646 | Har obligation ka established support check hota hai. Selected obligation improve hone par bhi doosri obligation regress ho sakti hai. |
+| 649–710 | Validate retry shape, stop conditions, pinned scope, existing history, budget aur duplicate before provider invocation. If no plan is supplied, report the budget stop decision. |
+| 712–759 | Exactly one existing K4 action dispatch hota hai. Callable prerequisites pehle check hote hain. Callback exception K4 ke normal failure channel tak jaati hai, isliye legitimate failed attempt record hota hai. Malformed responses retain K4's validation explanation. |
+| 762–821 | K4 must return exactly one consecutive attempt with the original prefix intact and the selected action/target. K5.2 candidate progress compare karta hai. Only verified improvement without regressions accepts candidate context. Otherwise keep original answer and graph plus candidate evidence records needed to validate found-ID history. Recalculate accepted budget and retain the observed outcome separately. |
+
+### Complexity and integration boundaries
+
+Let H be the number of history results, A the selected attempt count, O the obligation count, X the before/after conflict records, R the reviewed rows, E the evidence references visited and G the graph edges. Beyond the existing K2/K3 replays and provider cost, this step adds O(H + A) history work, O(E log E + G) worst-case retry-key work including sorted cited IDs and scanning a matching graph occurrence, and O(O × X + R + E) for cross-obligation regression checks using K5.2 summaries. Candidate context assembly adds a shallow evidence map copy and, for FOLLOW, a graph overlay. Working space scales with the copied evidence, retained attempt/history records, and optional graph view. None of this creates another provider call.
+
+Receipts and histories are application records from caller-managed, validated contexts. They are not signed attestations. Same-target runtime retries have no qualifying verified change under the current contract. The accepted budget reports the remaining count and whether the accepted state is terminal. For an open state after execution, no next action has been supplied to the accounting call. A K4 contract violation raises rather than guessing which attempt ran. Current tests exercise the actual four K4 implementations and their provider failure paths.
+
+Still pending: K1 Unicode question grammar, historical S1–S3 Unicode replay after PR #2 integration, Subrat's production graph occurrence conventions, Dinesh's retrieval and answer-version adapters, and an approved authoritative runtime producer contract.
+
+### Errors and offline results
+
+Ruff first rejected an out-of-order test import; sorting fixed it. The initial focused test run passed all 67 cases then present. Final focused tests added malformed/successful SEARCH handling and the full run passed 68. The history update now unconditionally replaces the selected result because both callers reach it only after validating that one attempt was appended. Coverage leaves the defensive invariant error for an inconsistent K4 return unexercised; the real K4 actions return the correct append-only history.
+
+| Offline run | Passed |
+| --- | ---: |
+| K5.2 baseline before edits | 1,005 |
+| Focused K5.1–K5.3 | 68 (52 original and 16 new) |
+| Original K5.1–K5.2 | 52 |
+| Committed K1–K4 and R6 EERE regressions | 615 |
+| All EERE | 683 |
+| Shared integration | 19 |
+| Full repository with coverage | 1,021 |
+
+Runs overlap. All final runs reported zero failures, skips, xfails, and deselections. Python 3.11 offline, with existing dependencies. EERE coverage: 2,166/2,172 statements (99.72%) and 817/826 branches (98.91%). correction.py: 360/361 statements (99.72%), 141/142 branches (99.30%). Ruff lint, formatting for 47 files, and Git whitespace checks passed.
+
+### Interview questions
+
+- **Why regenerate the plan before dispatch?** Valid JSON and correct scope can still represent the wrong span. K4's planner ties the selected action to the current reviewed gap.
+- **When does a failed callback consume budget?** Once invoked. Preflight rejection and skipped duplicates never create an attempt.
+- **Why check every obligation for regression?** The same graph occurrence can support several claims. Improving the selected call target can damage another previously verified obligation.
+- **Does receipt equality permit reuse across versions?** Only with explicit authorization, matching latest occurrence/target, validated answer lineage, and reproducible changed evidence.
+- **Why keep the rejected candidate result?** It explains what the provider returned and K2 observed, while the accepted review and support stay authoritative.
+
+### K5.4 — Deterministic action selection and bounded correction loop
+
+K5.4 ab approved implementation mein pehle K3 ke immutable structured findings dekhe jaate hain. Code readable diagnostic reason strings parse nahi karta. Har unresolved obligation ke liye existing K4 planners safe targets banaate hain. Priority fixed hai: exact `READ_SOURCE` (0), independently planned `FOLLOW_GRAPH` (1), broader `SEARCH_CHUNKS` (2), aur sirf caller se mile known run identity par `CHECK_RUN_RECORD` (3). Equal priority par original obligation inventory order aur serialized target stable tie-break hain.
+
+Real-life example: billing code-review mein pehle exact `if`/`else` source lines padhna ek librarian se exact shelf mangne jaisa hai. Agar isse cited support nahi milta, loop pehle action ko dobara nahi karta; next distinct, broader retrieval target try kar sakta hai. Search ranking candidate dhundhti hai, K2 re-verification hi batati hai ki candidate assertion ko support karti hai ya nahi. Agar ek call support ho jaaye aur runtime fact unknown ho, run wahi stop karta hai: execution ka record invent nahi hota.
+
+```python
+run = run_recovery_loop(
+    context,
+    max_recovery_attempts=2,  # per-obligation K5.1 budget
+    max_total_attempts=5,     # this invocation ka hard execution cap
+    max_proposals=8,          # rejected/zero-cost proposals ko bhi bound karta hai
+    reader=source_reader,
+    search_provider=retriever,
+)
+```
+
+Line by line: `context` pinned query, commit, current answer, K2 review aur K3 diagnosis hai. `max_recovery_attempts` har obligation ka shared K4 attempt ceiling hai. `max_total_attempts` poore loop ke liye hard cap hai. `max_proposals` har selected proposal ko count karta hai, including a retry that K5.3 rejects before calling a provider; isse zero-cost rejection loop nahi ban sakta. Provider arguments existing K4 seams hain; action target aur verification caller se alag nahi banaye jaate.
+
+| K5.4 code region | Hinglish walkthrough |
+| --- | --- |
+| `select_recovery_proposals()` validation | Budget aur retrieval hit limit strict integer checks se validate hote hain; `True` integer ki tarah accept nahi hota. K3 projection pehle full diagnosis/review handoff validate karta hai. |
+| Finding-to-plan mapping | `GuardGap`/`CitationGap` exact read ko, `OccurrenceGap`/`OpenBinding` graph-follow ko, `MissingRuntime` known run identity ke saath runtime lookup ko enable karte hain. Search wahi K4 target hai jo current obligation ke liye plan ho sakta hai. |
+| Proposal ordering | `(priority, inventory_order, plan.target)` stable key hai. Dict/set lookup target duplicates ko detect karta hai; K5.2 validated executed-history check karta hai. Retrieval score ya answer assertion kisi target ko select/verify karne ka shortcut nahi hai. |
+| Loop preflight | Har round mein K3 projection aur current status rechecked hote hain. Empty inventory aur sab-satisfied inventory zero action mein `SATISFIED` par rukte hain. All-terminal results mein verified `UNAVAILABLE` ho toh alag stop hota hai; existing producer contract filhaal aisi authority nahi deta. |
+| Bounded dispatch | Per-obligation budget, global attempt cap aur proposal cap alag checks hain. Chosen target is invocation ke liye block hota hai, taaki rejected authorization same queue head ko baar-baar na chalaaye; next distinct eligible plan ko mauka milta hai. |
+| K5.3 handoff | Existing `execute_recovery_step()` ek hi K4 action chalata hai. Sirf returned, consecutive `RecoveryAttempt` `attempts_executed` aur budget consume karta hai. Provider failure bhi actual call ke baad attempt record karti hai. Rejected scope, planning aur duplicate skip attempt nahi hain. |
+| Accepted context | K5.3 K2 ko candidate evidence/graph par dobara chalata hai. Naya support bina doosri obligation ko regress kiye verify ho tab candidate context accept hota hai. Regression mein original answer/graph accepted rehte hain; returned history actual attempt append karti hai. |
+| Stop result | `SATISFIED`, justified `UNAVAILABLE`, `BUDGET_EXHAUSTED`, `NO_ELIGIBLE_ACTION`, `PROPOSAL_LIMIT`, aur `ATTEMPT_LIMIT` alag hain. Runtime source-only fact MISSING rehta hai; current code `last job` se identity nahi ghadta. |
+
+Python concepts: `dataclass(frozen=True)` proposal/result records ko immutable banata hai; `StrEnum` stop reasons ko typed names aur stable string values deta hai; `set` per-run target lookup ko average O(1) rakhta hai; tuple sorting deterministic output deta hai; `zip(..., strict=True)` inventory aur projection mismatch ko chupne nahi deta; keyword-only caps ko call sites par explicit karte hain. Loop mein progress ka matlab sirf K2-verified support ya satisfaction hai, candidate count nahi.
+
+#### Algorithm and complexity
+
+Let O be obligation count, P candidates in a proposal queue, T executed or considered selected proposals (bounded by `min(max_total_attempts, max_proposals)`), V the cost of K3/review snapshot validation, and K the sum of K4 planner costs for currently unresolved obligations. Each round reprojects the current report, rebuilds proposals from structured facts, filters already tried targets, then executes at most one selected action. Stable sort is O(P log P); target membership is average O(1). Actual total is O(T × (V + K + P log P)) plus provider and K2 re-verification costs. Since K4 plans validate pinned handoffs, V/K must not be silently treated as constant. Extra loop state is O(P + T + history); K4/provider evidence and graph snapshots are additional copied structures. The two independent caps guarantee termination even when an action is rejected without executing.
+
+#### Errors found and regression fixes
+
+Focused tests first caught two test expectation errors. The billing fixture has a separate omitted runtime obligation, so after the guard is supported the correct stop is `NO_ELIGIBLE_ACTION`, with runtime still unresolved. Also, after READ_SOURCE has already executed, a distinct SEARCH_CHUNKS target is valid; expecting zero further attempts would have hidden legitimate broader recovery. Tests now assert both facts and verify original answer version lineage. A retry authorization rejected for unchanged evidence used to remain the highest-ranked candidate every round; K5.4 now blocks each selected target for the rest of that invocation, then advances to another eligible action. A wrong test assumption treated graph target uncertainty as occurrence ambiguity: the K4 planner can follow a uniquely established call occurrence even when its target remains unresolved; the test now uses duplicate/ambiguous edges to prove no occurrence is selected arbitrarily. A malformed K4 return lacking exactly one consecutive attempt now has a regression test for the existing rejection boundary. Empty valid obligation inventory is constructed through real `review_answer()` and `diagnose_review()` and stops without consuming budget.
+
+The remaining uncovered `correction.py` paths were reviewed. The READ branch can safely fall through if no exact source target exists. CHECK_RUN_RECORD proposal creation needs an independently supplied run identity, which current inputs do not establish. Duplicate proposal identity is a defensive guard; the current selector emits at most one plan per action and obligation. The receipt-less regression fallback cannot occur under the K5.3 contract: a regression decision is returned only after execution and carries the attempt receipt. These paths remain defensive or integration-gated; no coverage exclusions or fabricated runtime inputs were added. Unavailable classification remains intentionally unsupported because there is no authoritative producer contract. Other EERE gaps are the pre-existing diagnostic/guard/recovery/verifier defensive edges shown in the coverage report.
+
+#### Final offline verification
+
+All runs used Python 3.11.9, the existing environment, `UV_NO_SYNC=1`, `UV_OFFLINE=1`, `UV_NO_ENV_FILE=1`, `UV_PYTHON_DOWNLOADS=never`; no dependency sync/install was used. The full repository run is the authoritative non-overlapping total; focused runs below overlap it.
+
+| Run | Result |
+| --- | ---: |
+| Focused K5 correction tests | 82 passed |
+| K1–K5 targeted EERE regression modules (K2 guards/symbols, K3 diagnosis, K4 actions, K5 correction) | 553 passed |
+| All EERE tests | 697 passed |
+| Shared integration tests | 19 passed |
+| Full repository with EERE statement/branch coverage | 1,035 passed |
+
+All final test counts: 0 failed, 0 skipped, 0 xfailed, 0 deselected. EERE total: 2,288/2,297 statements (99.61%) and 864/876 branches (98.63%). `correction.py`: 482/486 statements (99.18%) and 188/192 branches (97.92%). Per-module EERE statement/branch coverage: diagnosis 100%/99.59%; diagnostic_types 100%/100%; guards 98.94%/97.37%; obligations 100%/100%; recovery 99.31%/96.77%; review 100%/100%; verification 100%/99.07%. The four remaining partial correction branches and their significance are described above. `ruff check src tests` passed; `ruff format --check src tests` passed for all 47 files. `git diff --check` passed; Git emitted only its existing LF-to-CRLF working-copy notice for the development log. Final branch remained `feature/eere-evaluation`, HEAD remained f8bc1ed0fddccd95e817d7e22ef9ce8248ada9fd, the index was empty, and local/remote-tracking divergence was 0/0. The exact working-tree files are this log, `src/eere/correction.py`, and `tests/eere/test_correction.py`.
+
+Historical S1–S3 R6 integration remains pending approved PR #2 synchronization. K1 Unicode question grammar, independently authoritative runtime evidence, Dinesh's production retrieval and revised-answer callback, and Subrat's production graph occurrence conventions remain limitations. No K6 implementation was started.
+
+#### K5.4 interview questions
+
+- **K5 loop ko terminate kaise karte hain?** Har provider execution global cap aur per-obligation budget consume karta hai; selected proposal cap rejected/zero-cost repeats ko limit karta hai; tried target same invocation mein dobara queue head nahi banta.
+- **Proposal aur attempt mein antar kya hai?** Proposal plan hai; attempt tab banta hai jab K4 provider action vastav mein execute karta hai. Preflight rejection proposal limit mein gin sakti hai, attempt budget mein nahi.
+- **Kya top retrieval score SATISFIED kar sakta hai?** Nahi. K2 verifier actual source, graph aur assertion recheck karta hai.
+- **Ek obligation satisfy ho aur runtime unknown rahe toh?** Satisfied source obligation preserved hota hai; runtime MISSING/omitted rehta hai aur loop unsupported identity/provider ke bina no eligible action par rukta hai.
+- **Rejected retry ke baad loop kyun aage badhta hai?** Is invocation ke target block set mein woh target add hota hai; deterministic queue ka agla distinct action eligible ho sakta hai.
+- **Kya UNAVAILABLE ab produce hota hai?** Nahi. Stop enum future valid authoritative status ko represent karta hai; existing producer contract caller labels se authority prove nahi karta, isliye present runtime/source uncertainty MISSING hi hai.
+
+### K5.4 final integrity audit — no obligations, terminal status, retry re-evaluation
+
+Final review ne do semantic boundaries expose ki. Pehle empty tuple ko vacuously “all satisfied” samjha ja raha tha. Ab `NO_OBLIGATIONS` alag stop reason hai: iska matlab obligation generator/review ne kuch recognize nahi kiya; isse user ka sawaal ya answer verified nahi hota. Dusra, ek permanent blocked-target set context badalne ke baad bhi explicit retry ko rok sakta tha. Ab executed target invocation bhar blocked rehta hai, lekin rejected preflight target sirf usi K5.3 action-specific evidence key ke liye suppress hota hai. Changed cited evidence ya graph edge par proposal dobara K5.3 retry authorization ke saamne jaata hai. Sirf naya answer ID evidence key nahi badalta.
+
+`_terminal_stop()` empty, all-satisfied, all-terminal-with-unavailability, mixed satisfied/unavailable, aur still-open states ko alag karta hai. Agar sab terminal hon aur ek bhi obligation `UNAVAILABLE` ho, loop `UNAVAILABLE` report karta hai; `SATISFIED` nahi. Tests terminal mapper ko status records se check karte hain, lekin koi fake runtime producer/fact nahi banate. Current K3/producer contract authoritative `UNAVAILABLE` produce nahi kar sakta; yeh behavior future valid authoritative projection ke liye hai. `RunRecordPlan` proposal test mein caller ka exact scoped target sirf lookup plan karta hai, availability ya authentication establish nahi karta.
+
+Coverage audit ne `seen` set wala duplicate-proposal branch redundant prove kiya: ek obligation ke candidate list mein har K4 action ka adhiktam ek planner result hota hai aur action enum identity mein included hai. Woh branch hata di. Ab correction.py ka ek partial branch hi unhit hai: line 652 fall-through jab GuardGap/CitationGap ho lekin K4 exact READ_SOURCE target plan na kar sake. Yeh safe no-plan fallthrough hai; existing K4 unlinked, ambiguous aur malformed-target tests no-read behavior protect karte hain. Naya selector test no-read aur no-follow cases check karta hai, lekin current fixtures us exact conjunction ko nahi banate jahan typed citation/guard gap bhi ho aur planner usi row ke liye location reject kare. Aisa valid review fixture mila toh meaningful coverage test add hoga; abhi branch ko force karne ke liye malformed handoff use nahi kiya. Correction.py ke sabhi statements covered hain.
+
+### Updated K5 integrity verification
+
+Integrity pass ne empty inventory ko `NO_OBLIGATIONS` kiya, mixed satisfied/unavailable terminal result ko `UNAVAILABLE` hi rakha, aur permanent context blocking ko rejected-evidence-key blocking se badla. Tests fresh answer ID par same key aur revised cited evidence par changed key verify karte hain; K5.3 ke existing authorization tests ab bhi final retry permission decide karte hain. Duplicate per-action plan suppression hataya gaya kyunki planner list mein per action/obligation sirf ek target aa sakta hai. Existing Python 3.11.9 interpreter aur offline environment use hua; dependency installation/synchronization nahi hua. Final current-tree results (overlap expected):
+
+| Run | Passed |
+| --- | ---: |
+| Focused K5 correction tests | 85 |
+| Targeted K1–K5 EERE regression modules | 556 |
+| All EERE tests | 700 |
+| Shared integration tests | 19 |
+| Full repository with EERE statement/branch coverage | 1,038 |
+
+All reported zero failed, skipped, xfailed and deselected tests. EERE coverage: 2,306/2,311 statements (99.78%) and 869/878 branches (98.97%). correction.py: 500/500 statements and 193/194 branches (99.48%). Remaining per-module coverage: diagnosis 100%/99.59%; diagnostic_types 100%/100%; guards 98.94%/97.37%; obligations 100%/100%; recovery 99.31%/96.77%; review 100%/100%; verification 100%/99.07% (statements/branches). Only correction.py branch 652->654 remains partial; it is the exact-target planner fallthrough described above. The other module gaps remain defensive edges in their existing coverage report.
+
+Git divergence audit was read-only: local HEAD and live `origin/feature/eere-evaluation` both equal f8bc1ed0fddccd95e817d7e22ef9ce8248ada9fd; current upstream counts are 0 ahead and 0 behind. The earlier four-ahead observation compared local HEAD with a stale tracking ref at c9e5561. The local reflog records `origin/feature/eere-evaluation` updating “by push” to f8bc1ed on 2026-12-11 10:19 +0530, which explains why the current count is zero. No remote update was issued during this audit.
+
+The current branch and working-tree checkpoint remain uncommitted: only this development log, `src/eere/correction.py`, and `tests/eere/test_correction.py` are changed; index is empty. K5.4 is ready for explicit local commit approval. No K6 work was started.
