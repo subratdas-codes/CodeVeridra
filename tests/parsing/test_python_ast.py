@@ -5,6 +5,7 @@ import subprocess
 import sys
 import warnings
 from dataclasses import replace
+from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -46,6 +47,89 @@ def file_record(lines, path="billing.py"):
         file_id=revision.file_id_for(path),
         line_count=lines,
     )
+
+
+@pytest.mark.parametrize("winerror", [32, 33])
+def test_worker_cleanup_retries_transient_sharing_violation(monkeypatch, winerror):
+    worker = ParserWorker()
+    with worker:
+        worker.parse("pass")
+        directory = worker._worker_directory
+        path = Path(directory.name)
+        cleanup = directory.cleanup
+        attempts = []
+
+        def transient():
+            attempts.append(1)
+            assert worker.process.returncode is not None
+            assert worker.executor is None
+            assert worker.process.stdin.closed and worker.process.stdout.closed
+            if len(attempts) < 3:
+                error = PermissionError("private filesystem detail")
+                error.winerror = winerror
+                raise error
+            cleanup()
+
+        monkeypatch.setattr(directory, "cleanup", transient)
+        delays = []
+        monkeypatch.setattr(_ast_worker, "sleep", delays.append)
+    assert len(attempts) == 3 and len(delays) == 2
+    assert not path.exists()
+    worker._cleanup_worker()
+
+
+@pytest.mark.parametrize("winerror,expected_attempts", [(32, 4), (5, 1)])
+def test_persistent_cleanup_failure_preserves_primary_error(
+    monkeypatch, winerror, expected_attempts
+):
+    worker = ParserWorker()
+    worker.parse("pass")
+    directory = worker._worker_directory
+    attempts = []
+
+    def fail():
+        attempts.append(1)
+        error = PermissionError("private filesystem detail")
+        error.winerror = winerror
+        raise error
+
+    primary = ParserWorkerError("Parser worker failed")
+    try:
+        with monkeypatch.context() as patcher:
+            patcher.setattr(directory, "cleanup", fail)
+            patcher.setattr(_ast_worker, "sleep", lambda delay: None)
+            with pytest.raises(ParserWorkerError) as caught, worker:
+                raise primary
+            assert caught.value is primary
+            assert primary.__notes__ == [
+                "Parser worker cleanup failed; owned resources may remain"
+            ]
+            assert "private filesystem detail" not in str(primary.__notes__)
+            assert worker._worker_directory is directory
+            assert len(attempts) == expected_attempts
+    finally:
+        worker._cleanup_worker()
+    worker._cleanup_worker()
+
+
+def test_normal_exit_reports_permanent_cleanup_failure(monkeypatch):
+    worker = ParserWorker()
+    worker.parse("pass")
+    directory = worker._worker_directory
+    cleanup = directory.cleanup
+    try:
+        with monkeypatch.context() as patcher:
+
+            def fail():
+                raise PermissionError("private filesystem detail")
+
+            patcher.setattr(directory, "cleanup", fail)
+            with pytest.raises(ParserWorkerError, match="cleanup failed"), worker:
+                pass
+            assert worker._worker_directory is directory
+    finally:
+        cleanup()
+    worker._cleanup_worker()
 
 
 @pytest.mark.parametrize(
@@ -125,6 +209,8 @@ def test_formatter_cannot_print_working_tree_line(tmp_path, monkeypatch, capsys)
     monkeypatch.chdir(tmp_path)
     record = file_record(1, "unpublished.py")
     (tmp_path / record.path).write_text("# UNPINNED_MARKER\n", encoding="utf-8")
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-reach-worker")
+    monkeypatch.setenv("PYTHONPATH", "must-not-reach-worker")
     with (
         warnings.catch_warnings(),
         patch.object(subprocess, "Popen", wraps=subprocess.Popen) as launch,
@@ -134,10 +220,119 @@ def test_formatter_cannot_print_working_tree_line(tmp_path, monkeypatch, capsys)
         result = parse_source_file(record, r"value = '\q'")
     args, options = launch.call_args
     assert args[0] == [sys.executable, "-I", "-S", "-B", str(_ast_worker._SCRIPT)]
-    assert options["cwd"] == _ast_worker._SCRIPT.parent != tmp_path
-    assert options["shell"] is False and set(options["env"]) <= {"SystemRoot"}
+    worker_cwd = Path(options["cwd"])
+    assert worker_cwd != _ast_worker._SCRIPT.parent and worker_cwd != tmp_path
+    assert not worker_cwd.exists()
+    assert options["shell"] is False
+    assert "OPENAI_API_KEY" not in options["env"]
+    assert "PYTHONPATH" not in options["env"]
+    if os.name == "nt":
+        assert set(options["env"]) == {
+            "SystemRoot",
+            "SystemDrive",
+            "ProgramData",
+            "TEMP",
+            "TMP",
+        }
+        assert options["env"]["TEMP"] == options["env"]["TMP"] == str(worker_cwd)
+    else:
+        assert set(options["env"]) <= {"SystemRoot"}
     assert isinstance(result.outcome, ast.Module)
     assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("SystemRoot", None),
+        ("SystemDrive", None),
+        ("ProgramData", None),
+        ("SystemRoot", r"%SystemDrive%\Windows"),
+        ("SystemDrive", r"%SystemDrive%"),
+        ("ProgramData", r"%SystemDrive%\ProgramData"),
+    ],
+)
+def test_windows_worker_environment_rejects_missing_or_unresolved_paths(
+    monkeypatch, tmp_path, name, value
+):
+    for variable, default in (
+        ("SystemRoot", r"C:\Windows"),
+        ("SystemDrive", "C:"),
+        ("ProgramData", r"C:\ProgramData"),
+    ):
+        monkeypatch.setenv(variable, default)
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError):
+        _ast_worker._worker_environment(str(tmp_path), windows=True)
+
+
+def test_windows_worker_environment_is_allowlisted(monkeypatch, tmp_path):
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setenv("SystemDrive", "C:")
+    monkeypatch.setenv("ProgramData", r"C:\ProgramData")
+    monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\user\AppData\Local")
+    monkeypatch.setenv("PYTHONHOME", "secret-python-config")
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+    env = _ast_worker._worker_environment(str(tmp_path), windows=True)
+    assert env == {
+        "SystemRoot": r"C:\Windows",
+        "SystemDrive": "C:",
+        "ProgramData": r"C:\ProgramData",
+        "TEMP": str(tmp_path),
+        "TMP": str(tmp_path),
+    }
+
+
+def test_non_windows_worker_environment_remains_minimal(monkeypatch, tmp_path):
+    monkeypatch.setenv("SystemRoot", "opaque-system-root")
+    monkeypatch.setenv("SystemDrive", "C:")
+    monkeypatch.setenv("ProgramData", r"C:\ProgramData")
+    monkeypatch.setenv("PYTHONPATH", "must-not-pass")
+    assert _ast_worker._worker_environment(str(tmp_path), windows=False) == {
+        "SystemRoot": "opaque-system-root"
+    }
+
+
+def test_worker_startup_failure_cleans_private_directory(monkeypatch):
+    directories = []
+    make_directory = _ast_worker._new_worker_directory
+
+    def track_directory():
+        directory = make_directory()
+        directories.append(directory.name)
+        return directory
+
+    monkeypatch.setattr(_ast_worker, "_new_worker_directory", track_directory)
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda *args, **kwargs: (_ for _ in ()).throw(OSError())
+    )
+    worker = ParserWorker()
+    with pytest.raises(ParserWorkerError, match="failed"), worker:
+        worker.parse("pass")
+    assert len(directories) == 1 and not Path(directories[0]).exists()
+    assert worker._worker_directory is None
+
+
+def test_missing_windows_environment_cleans_private_directory(monkeypatch):
+    for name in ("SystemRoot", "SystemDrive", "ProgramData"):
+        monkeypatch.delenv(name, raising=False)
+    directories = []
+    make_directory = _ast_worker._new_worker_directory
+
+    def track_directory():
+        directory = make_directory()
+        directories.append(directory.name)
+        return directory
+
+    monkeypatch.setattr(_ast_worker, "_new_worker_directory", track_directory)
+    monkeypatch.setattr(_ast_worker.os, "name", "nt")
+    worker = ParserWorker()
+    with pytest.raises(ParserWorkerError, match="failed"), worker:
+        worker.parse("pass")
+    assert len(directories) == 1 and not Path(directories[0]).exists()
 
 
 def test_exact_unicode_and_zero_boundaries():
@@ -237,16 +432,19 @@ def test_blocked_request_write_times_out_and_closes(tmp_path, monkeypatch):
 
 def test_snapshot_reuses_one_launched_worker(monkeypatch):
     processes = []
+    directories = []
     start = ParserWorker._start
 
     def track(worker):
         start(worker)
         processes.append(worker.process)
+        directories.append(worker._worker_directory.name)
 
     monkeypatch.setattr(ParserWorker, "_start", track)
     snapshot = batch_fixture([("b.py", "class B: pass"), ("a.py", "def a(): pass")])
     first, second = (parse_snapshot(snapshot) for _ in range(2))
     assert len(processes) == 2 and all(p.returncode == 0 for p in processes)
+    assert all(not Path(directory).exists() for directory in directories)
     assert [item.parsed.source_file.path for item in first.files] == ["a.py", "b.py"]
     assert [item.outcome for item in first.files] == [
         item.outcome for item in second.files
@@ -289,6 +487,14 @@ def test_worker_fault_is_sanitized_and_reaped(tmp_path, monkeypatch, action):
     if "sleep" in action:
         monkeypatch.setattr(_ast_worker, "_TIMEOUT", 0.5)
     worker = ParserWorker()
+    worker_directories = []
+    original_start = ParserWorker._start
+
+    def track_start(instance):
+        original_start(instance)
+        worker_directories.append(instance._worker_directory.name)
+
+    monkeypatch.setattr(ParserWorker, "_start", track_start)
     with (
         pytest.raises(
             ParserWorkerError, match="timed out" if "sleep" in action else "failed"
@@ -298,6 +504,56 @@ def test_worker_fault_is_sanitized_and_reaped(tmp_path, monkeypatch, action):
         worker.parse("private marker")
     assert worker.process.returncode is not None
     assert worker.process.stdin.closed and worker.process.stdout.closed
+    assert len(worker_directories) == 1
+    assert not Path(worker_directories[0]).exists()
+
+
+def test_relative_windows_cache_path_stays_outside_repository(tmp_path, monkeypatch):
+    script = tmp_path / "cache_fixture_worker.py"
+    script.write_text(
+        "from pathlib import Path\n"
+        "import struct, sys\n"
+        "cache = Path('%SystemDrive%') / 'ProgramData' / 'Microsoft' / 'Windows' / 'Caches'\n"
+        "cache.mkdir(parents=True)\n"
+        "(cache / 'synthetic.db').write_bytes(b'test-only')\n"
+        "header = sys.stdin.buffer.read(8)\n"
+        "_, size = struct.unpack('!4sI', header)\n"
+        "sys.stdin.buffer.read(size)\n"
+        'reply = b\'A\\n["Module",[[{"node":1}],[]],[]]\\n["Pass",[],[1,0,1,4]]\\n\'\n'
+        "sys.stdout.buffer.write(struct.pack('!4sI', b'CVA1', len(reply)) + reply)\n"
+        "sys.stdout.buffer.flush()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_ast_worker, "_SCRIPT", script)
+    artifact = (
+        _ast_worker._PROJECT_ROOT
+        / "src/parsing/%SystemDrive%/ProgramData/Microsoft/Windows/Caches"
+    )
+    before = (
+        tuple(
+            sorted(
+                (str(path.relative_to(artifact)), path.stat().st_size)
+                for path in artifact.rglob("*")
+                if path.is_file()
+            )
+        )
+        if artifact.exists()
+        else None
+    )
+    result = parse_source_file(file_record(1), "pass")
+    assert isinstance(result.outcome, ast.Module)
+    after = (
+        tuple(
+            sorted(
+                (str(path.relative_to(artifact)), path.stat().st_size)
+                for path in artifact.rglob("*")
+                if path.is_file()
+            )
+        )
+        if artifact.exists()
+        else None
+    )
+    assert after == before
 
 
 def test_multibyte_transport_limit_precedes_launch(monkeypatch):
