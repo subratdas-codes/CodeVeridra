@@ -1571,6 +1571,46 @@ def projection_inputs(data):
     return report, {"review": review, **args}
 
 
+@pytest.mark.parametrize("judgment", [GuardJudgment, PropositionJudgment])
+@pytest.mark.parametrize("associated", [False, True])
+def test_diagnosis_preserves_concrete_judgment_round_trip(judgment, associated):
+    if judgment is GuardJudgment:
+        data = review_fixture(case(cited=[(4, 4)]))
+    else:
+        fixture = Fixture()
+        handoff_data, other = call_case(fixture)
+        data = review_fixture((fixture, other, handoff_data))
+    if not associated:
+        (slot,) = data["propositions"]
+        (link,) = slot.links
+        data["propositions"] = [
+            slot.model_copy(
+                update={"links": (link.model_copy(update={"candidates": ()}),)}
+            )
+        ]
+
+    report, args = projection_inputs(data)
+    (original,) = args["review"].summary.rows
+    (copy,) = report.summary.rows
+    assert type(original.leaf) is type(copy.leaf) is judgment
+    assert copy.leaf is not original.leaf
+    assert copy.leaf == original.leaf
+    assert copy.leaf.scope == original.leaf.scope
+    assert copy.leaf.diagnostics == original.leaf.diagnostics
+    assert bool(copy.leaf.associations) is associated
+    assert report.claims[0].review.trace == args["review"].claims[0].trace
+    assert report.claims[0].review.summary.rows[0] is copy
+    assert report.obligations[0].review.summary.rows[0] is copy
+    projection = project_recovery_results(report, **args)
+    assert projection.results[0].attempts == []
+    assert projection.results[0].supporting_evidence_ids == list(
+        copy.leaf.supporting_ids
+    )
+    if not associated:
+        assert projection.results[0].status is EvidenceStatus.MISSING
+        assert copy.leaf.diagnostics[0].reason is R.MISSING_ASSOCIATION
+
+
 def runtime_observations(report, *states):
     oid = next(
         v.review.obligation.obligation_id

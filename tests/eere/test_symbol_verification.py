@@ -16,6 +16,7 @@ from src.schemas.code import CodeSymbol, symbol_id_for
 from src.schemas.evidence import SourceEvidence, evidence_id_for
 from src.schemas.generation import AnswerClaim, GeneratedAnswer, UserQuery
 from src.schemas.graph import GraphNode, GraphRelationship
+from src.schemas.recovery import EvidenceObligation, ObligationKind
 from src.schemas.repository import CommitRef, SourceFile, SourceLocation
 
 SOURCE = """class Mailer:
@@ -94,7 +95,16 @@ class Fixture:
         return edge
 
     def handoff(
-        self, *, definition, owner, target, site, cited, selector=None, fragment=None
+        self,
+        *,
+        definition,
+        owner,
+        target,
+        site,
+        cited,
+        selector=None,
+        fragment=None,
+        explicit_definition=False,
     ):
         name = self.symbols[target].qualified_name
         owner_name = (
@@ -108,7 +118,15 @@ class Fixture:
             else f"Which function does {owner_name} call?"
         )
         query = UserQuery(query_id=UUID(int=1), revision=self.revision, text=question)
-        (obligation,) = generate_obligations(query, files=self.files)
+        if explicit_definition:
+            obligation = EvidenceObligation(
+                obligation_id=UUID(int=3),
+                query_id=query.query_id,
+                kind=ObligationKind.SOURCE_DEFINITION,
+                requirement=f"Locate {name}.",
+            )
+        else:
+            (obligation,) = generate_obligations(query, files=self.files)
         evidence = {}
         for location in cited:
             eid = evidence_id_for(location)
@@ -501,3 +519,137 @@ def test_symbol_review_rejects_runtime_obligation(fixture):
     data.update(query=query, obligation=runtime)
     with pytest.raises(ValueError, match="definition or call-target"):
         verify_proposition(**data)
+
+
+@pytest.mark.parametrize(
+    "source,name,kind,start,end,owner_name",
+    [
+        ("def Kelvin(): pass\n", "Kelvin", "function", 1, 1, None),
+        ("def \u212aelvin(): pass", "Kelvin", "function", 1, 1, None),
+        ("def cafe\u0301(): pass\r", "caf\u00e9", "function", 1, 1, None),
+        ("def \u2118ay(): pass\n", "\u2118ay", "function", 1, 1, None),
+        ("async def \u212aelvin():\r\n    pass", "Kelvin", "function", 1, 2, None),
+        ("class \uff23lient:\n    pass\n", "Client", "class", 1, 2, None),
+        (
+            "class \uff23lient:\r\n    def cafe\u0301(self): pass\r\n",
+            "Client.caf\u00e9",
+            "method",
+            2,
+            2,
+            "Client",
+        ),
+        (
+            "class \uff23lient:\n    async def \u212aelvin(self): pass",
+            "Client.Kelvin",
+            "method",
+            2,
+            2,
+            "Client",
+        ),
+        ("def \u212aelvin \\\n    (): pass\n", "Kelvin", "function", 1, 2, None),
+    ],
+)
+def test_r6_definition_header_preserves_pinned_evidence(
+    source, name, kind, start, end, owner_name
+):
+    fixture = Fixture(text=source)
+    owner = (
+        fixture.symbol(owner_name, 1, end, kind="class")
+        if owner_name
+        else fixture.file.file_id
+    )
+    target = fixture.symbol(name, start, end, kind=kind)
+    definition = fixture.loc(start, end)
+    citation = fixture.loc(start)
+    edge = fixture.edge("defines", owner, definition, name, target)
+    # K1's current question grammar cannot generate some Unicode names.
+    data, _ = fixture.handoff(
+        definition=True,
+        owner=owner,
+        target=target,
+        site=citation,
+        cited=[citation],
+        explicit_definition=not name.isascii(),
+    )
+    trace = data["trace"]
+    (span,) = trace.citations
+    result = verify_proposition(**data)
+    assert result.decision is Decision.SUPPORTED
+    assert result.diagnostics == ()
+    assert result.supporting_ids == (evidence_id_for(citation),)
+    assert span.evidence.location == citation
+    assert span.text == source.splitlines(keepends=True)[start - 1]
+    assert fixture.texts[fixture.file.file_id] == source
+    assert fixture.symbols[target].location == definition
+    assert result.occurrences[0].site == edge.site == definition
+    assert result.occurrences[0].target_id == target
+
+
+@pytest.mark.parametrize(
+    "source,asserted,decision,construct",
+    [
+        ("def cafe\u0301x(): pass\n", "caf\u00e9", "target_mismatch", None),
+        ("def \u212aelvin(): pass\n", "KELVIN", "target_mismatch", None),
+        ("def \u212aelvin(: pass\n", "Kelvin", "insufficient", None),
+        ("def \\\n\u212aelvin(): pass\n", "Kelvin", "insufficient", "continued_header"),
+        (
+            "async \\\n def \u212aelvin(): pass\n",
+            "Kelvin",
+            "insufficient",
+            "continued_header",
+        ),
+    ],
+)
+def test_r6_definition_header_keeps_mismatches_and_unsupported_syntax_open(
+    source, asserted, decision, construct
+):
+    fixture = Fixture(text=source)
+    owner = fixture.file.file_id
+    target = fixture.symbol(asserted, 1, fixture.file.line_count)
+    fixture.edge(
+        "defines", owner, fixture.loc(1, fixture.file.line_count), asserted, target
+    )
+    data, _ = fixture.handoff(
+        definition=True,
+        owner=owner,
+        target=target,
+        site=fixture.loc(1),
+        cited=[fixture.loc(1)],
+        explicit_definition=not asserted.isascii(),
+    )
+    result = verify_proposition(**data)
+    assert result.decision == decision and not result.supporting_ids
+    if decision == "target_mismatch":
+        (fact,) = result.diagnostics
+        assert fact.asserted_name == asserted
+        assert fact.observed_name != asserted
+        assert fact.observed_site == fixture.loc(1)
+    else:
+        (fact,) = result.diagnostics
+        assert fact.reason.value == "unsupported_syntax"
+        if construct:
+            assert fact.construct_kind == construct
+        else:
+            assert "Cannot inspect source syntax" in result.reason
+
+
+def test_r6_normalized_call_target_preserves_original_call_citation():
+    fixture = Fixture(
+        text="def dispatch():\n    \u212aelvin()\r\ndef \u212aelvin(): pass\n"
+    )
+    caller = fixture.symbol("dispatch", 1, 2)
+    callee = fixture.symbol("Kelvin", 3, 3)
+    fixture.edge("calls", caller, fixture.loc(2), "Kelvin", callee)
+    data, _ = fixture.handoff(
+        definition=False,
+        owner=caller,
+        target=callee,
+        site=fixture.loc(2),
+        cited=[fixture.loc(2)],
+        selector="Kelvin",
+    )
+    result = verify_proposition(**data)
+    assert result.decision is Decision.SUPPORTED
+    assert result.occurrences[0].target_id == callee
+    assert result.supporting_ids == (evidence_id_for(fixture.loc(2)),)
+    assert data["trace"].citations[0].text == "    \u212aelvin()\r\n"

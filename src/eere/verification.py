@@ -1,10 +1,12 @@
 """Trace claim-local citations to exact text in a supplied repository snapshot."""
 
 import ast
-import re
+import tokenize
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from io import StringIO
+from unicodedata import normalize
 from uuid import UUID
 
 from src.eere import diagnostic_types as dt
@@ -172,6 +174,34 @@ class _Declaration:
         )
 
 
+def _name_on_first_line(
+    line: str, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+) -> bool:
+    """Confirm the original physical header spells the AST's identifier."""
+    if isinstance(node, ast.AsyncFunctionDef):
+        keywords = ("async", "def")
+    else:
+        keywords = ("class",) if isinstance(node, ast.ClassDef) else ("def",)
+    header = line.lstrip(" \t\f")
+    tokens = tokenize.generate_tokens(StringIO(header).readline)
+    end = 0
+    for keyword in keywords:
+        token = next(tokens, None)
+        if token is None or token.type != tokenize.NAME or token.string != keyword:
+            return False
+        end = token.end[1]
+
+    # Python 3.11's tokenize can split a valid Unicode identifier at a
+    # combining mark. Take the complete spelling from the original line.
+    tail = header[end:].lstrip(" \t\f")
+    stop = next(
+        (index for index, char in enumerate(tail) if char in " \t\f([:\\"),
+        len(tail),
+    )
+    spelling = tail[:stop]
+    return spelling.isidentifier() and normalize("NFKC", spelling) == node.name
+
+
 def _syntax(text: str, path: str, *, tree=None):
     """Index lexical bodies only. Defaults, decorators and implicit scopes need separate rules."""
     declarations = {}
@@ -192,14 +222,12 @@ def _syntax(text: str, path: str, *, tree=None):
                 kind = SymbolKind.METHOD
             else:
                 kind = SymbolKind.FUNCTION
-            header = lines[node.lineno - 1].lstrip()
-            name_on_first_line = bool(
-                re.match(
-                    rf"(?:async\s+def|def|class)\s+{re.escape(node.name)}\b", header
-                )
-            )
             declaration = _Declaration(
-                name, kind, node.lineno, node.end_lineno, name_on_first_line
+                name,
+                kind,
+                node.lineno,
+                node.end_lineno,
+                _name_on_first_line(lines[node.lineno - 1], node),
             )
             declarations[node.lineno] = (owner, declaration)
             for child in node.body:

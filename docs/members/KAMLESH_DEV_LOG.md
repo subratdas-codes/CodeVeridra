@@ -964,3 +964,361 @@ S1 integration still needs pinned decoded source maps with exact paths and lines
 - **What should recovery do when two same-line calls are indistinguishable?** Preserve both candidates and require more precise occurrence evidence before promoting support.
 
 K3 completion and local commit require Kamlesh's explicit approval.
+
+## K4.1 — Precise source evidence recovery
+
+K3 is approved and committed at 64125f4ac31fad370b8e8a770a2038a5f7fbe3fb on feature/eere-evaluation. Before editing, the working tree was clean. The existing offline environment reproduced 828 repository tests, 490 EERE tests, 19 integration tests, 1,350/1,352 statements and 548/552 branches.
+
+### Theory and billing example
+
+Invoice audit mein missing approval ke liye pehle exact attachment request karte hain. Attachment milna ek recorded event hai. Approval isi invoice ka hai ya nahi, yeh reviewer establish karta hai. EERE mein planned target, executed attempt, found citation aur verified support ki separate records wahi distinction preserve karti hain.
+
+Billing draft ke paas line 4 ki call hai. K3 ke outer aur inner findings lines 2 aur 3 identify karte hain. Planner minimum inclusive hull 2–4 banata hai. Pinned span candidate answer ki correct claim mein jata hai. K2 guard review dono headers aur call verify karta hai. Original draft aur uski citations unchanged rehti hain. Original line 4 aur recovered lines 2–4 dono verified support ban sakti hain. Naye attempt ki found list mein sirf recovered span ka ID hota hai.
+
+### Implementation walkthrough
+
+| src/eere/recovery.py | Hinglish explanation |
+| --- | --- |
+| 44–55 | RecoveryContext ke fields original query, answer, K2 review, K3 diagnosis aur pinned source/graph maps ko ek handoff mein rakhte hain. |
+| 58–77 | Frozen ReadSourcePlan scope aur RowKey store karta hai. Target property ordered JSON array banati hai. Repo, full commit, file ID, case-sensitive path aur inclusive lines deterministic hain. |
+| 81–94 | Outcome result ke saath optional plan, candidate record, candidate answer aur its review return karta hai. Snapshot helper existing evidence/file/text maps pass karta hai. |
+| 97–141 | Planner single open row aur single reviewed association require karta hai. GuardGap ki exact missing lines call site ke endpoints se union hoti hain, aur min/max bounded span banate hain. Definition citation gap ke required lines direct use hote hain. Unknown locations, known ambiguity, semantic-only findings aur runtime obligations ke paas actionable plan nahi hota. Shared location validator final bounds check karta hai. |
+| 143–167 | Obligation UUID inventory mein lookup hota hai. Public planning entry K3 projection validation reuse karke scoped structured findings verify karti hai. |
+| 170–210 | Existing review_answer same obligation batch, graph aur files par run hota hai. Candidate mode slot/association answer IDs ko rebind karta hai. RowKeys, claim text, alternatives, conflicts aur previous_answer lineage preserve hoti hain. |
+| 213–230 | Candidate answer ke affected claim par recovered citation append aur order-preserving deduplicate hoti hai. UUID5 original answer namespace aur precise plan identity se deterministic candidate version banata hai. |
+| 233–252 | Reader ko exactly requested target ek baar diya jata hai. Injected reader result trusted pinned source span se compare hota hai. Read failure, missing text, incomplete ya different text par candidate absent rehta hai. SourceEvidence ID existing helper se derivation hoti hai. |
+| 255–301 | Existing history scope, numbering, evidence aur budget K3/shared validators se check hote hain. Prior attempts preserve hote hain. Plan na ho ya budget exhausted ho toh reader call ka path nahi leta. |
+| 302–353 | Fresh K2 replay current graph ko original diagnosis se bind karta hai. Successful read candidate version par full existing K2 review chalata hai. Target group supported ho aur recovered ID verified list mein ho tab evidence promoted hota hai. One executed read ke liye len(history)+1 se one new attempt record hota hai, failed read mein found IDs empty rehte hain. |
+| 354–361 | Every returned result shared validator se validate hota hai, using candidate-inclusive evidence map and the caller's budget. |
+
+### Complexity and scope
+
+Planning is linear in the bounded obligation lookup and the selected finding and missing-line payload. Snapshot reads use the shared helper, which splits the decoded file, so reading a small span still takes time and temporary space proportional to that file. The injected reader's output is also compared to the exact snapshot bytes represented as decoded text. The original K2 replay plus candidate K2 review inherit graph validation, canonical slot sorting, source rereads and AST parsing, and the existing conflict comparisons. Shared projection and history validation add cost proportional to the transported findings and referenced evidence, including span rereads. No latency measurement was made.
+
+The verified fixture source is already available as pinned decoded text. Missing source, I/O failure, or an incomplete response remains MISSING. The executor handles ValueError and OSError from the read boundary. Real S1 integration still requires pinned decoded source maps, exact repo/commit/path and line identity, discovery/content skip and budget reason conventions, and an actual producer-to-EERE replay. Precise symbol graph provenance and versioned claim-local citations remain integrations with the other members. Current contracts cannot prove runtime execution or authoritative unavailability. A definition whose graph edge is missing needs graph evidence. K4.1 also defers multi-row obligations until there is an explicit policy for selecting among their sites.
+
+### Actual failure and fix
+
+First focused run had 20 passes and one test failure. The test expected only the recovered ID as supporting evidence. K2 legitimately counted the original line-4 citation and the recovered span. The corrected test checks the exact ordered supporting list separately from the new attempt's single found ID. Later regressions added a changed-graph rejection before the action and a missing-defines-edge case that stays open.
+
+| Offline run | Passed |
+| --- | ---: |
+| Focused K4.1 | 23 |
+| Prior EERE regressions | 490 |
+| All EERE with coverage | 513 |
+| Shared integration | 19 |
+| Full repository | 851 |
+
+Runs overlap and had zero failures, skips, xfails and deselections. Python 3.11.9 in existing .venv, UV_NO_SYNC=1, UV_OFFLINE=1, UV_NO_ENV_FILE=1 and UV_PYTHON_DOWNLOADS=never. Ruff lint and format checks passed for 45 source/test files. EERE coverage was 1,486/1,493 statements (99.53%) and 577/586 branches (98.46%). recovery.py covered 136/141 statements and 29/34 branches. Its uncovered paths are planner defenses for multiple open rows, missing association, no guard gap and mismatched file IDs in guard or definition findings. The previous K3 coverage misses remain. Tracked and untracked whitespace checks passed.
+
+### Interview questions
+
+- **Why keep plan, attempt and support separate?** A plan can stop for budget, a real read can fail, and a readable candidate can fail semantic verification.
+- **Why bind to full commit and file ID?** The same path can point to different content across revisions. Exact snapshot and inclusive coordinates establish citation provenance.
+- **Why replay the original K2 review before execution?** A graph can be internally valid and still disagree with the diagnosis being replayed. A changed graph must not silently choose a source target.
+- **What if source lines prove guard order but the answer claims execution?** Static source can establish conditions. Execution remains open until an approved runtime producer supplies job-specific evidence.
+
+### K4.2 proposal only
+
+Follow a precise pinned graph occurrence for an unresolved call target. Input should carry caller and occurrence identity plus K3 typed findings. A graph traversal should return candidate edges with provenance; independently verify the resolved callee and declaration evidence with K2 before granting support. Duplicate same-line occurrences, conditional links, missing edges, wrong revision and unresolved targets remain explicit test cases. Agree on Subrat's actual occurrence and resolution semantics before real integration. Implementation awaits Kamlesh's next approval.
+
+
+## K4.1 final audit and K4.2 gate
+
+Branch feature/eere-evaluation and HEAD 64125f4ac31fad370b8e8a770a2038a5f7fbe3fb matched the approved baseline. Added four audit cases using the existing real review/diagnosis/recovery functions. Multiple open rows and a reversed guard assertion with sufficient citations stayed open without a reader call. Supplied history with an unknown found evidence ID was rejected before executing a read.
+
+**Blocker reproduced.** An explicitly linked guard obligation with zero reviewed propositions yields a valid GuardJudgment from review_answer. diagnose_review revalidates its detached AnswerReview through an untagged judgment union. An empty associations tuple allows the model loader to choose PropositionJudgment and add an empty occurrences field. The resulting diagnosis differs from the supplied review when projection performs the exact JSON comparison. recover_read_source raises ValueError at diagnosis.py:634 rather than returning MISSING with zero attempts. The reader is never reached. Direct inspection confirmed GuardJudgment before diagnosis and PropositionJudgment after the round trip. The failing test remains as a reproducer. The root fix needs approval to edit diagnosis.py so detachment preserves the concrete K2 type and keeps the exact review comparison.
+
+Hinglish example: reviewer ne form par guard requirement link ki, par abhi koi assertion attach nahi ki. Requirement pending rehni chahiye. Copy banate waqt form ka type badal gaya, isliye pipeline ne valid pending form ko mismatched handoff samajh liya. Recovery mein exception suppress karne se genuine malformed handoffs bhi hide ho sakte hain. Fix original copy boundary par hona chahiye.
+
+| Offline run | Passed | Failed |
+| --- | ---: | ---: |
+| K4.1 with audit regressions | 26 | 1 |
+| Prior EERE tests at committed K3 | 490 | 0 |
+| Current EERE with coverage | 516 | 1 |
+| Shared integration | 19 | 0 |
+| Full repository | 854 | 1 |
+
+No skips, xfails or deselections. Ruff lint and formatting passed for 45 files. Existing Python 3.11.9 and all four offline UV settings were used. EERE is 1,487/1,493 statements (99.60%) and 578/586 branches (98.63%). recovery.py is 137/141 statements (97.16%) and 30/34 branches (88.24%). Exact missing arcs are 103→104 (single open row with absent association, blocked by the valid-report failure), 114→115 (guard gap and call cite different file IDs), 118→127 (definition required span and associated site cite different file IDs), and 123→124 (multiple citation gaps). The last three are defensive checks, and current genuine K2 producers do not emit those combinations on this path. Existing tests exercise zero/exhausted budget, wrong scopes, failed or corrupted reads, verified versus irrelevant candidates, and versioned lineage.
+
+Interview: Why keep typed judgments during transport? K2 leaf subtype says which verifier applied. A valid pending guard result cannot become a proposition result merely because its associations are empty. Approval is needed for the upstream type-preservation fix. The K4.2 gate is closed until the full audit passes. Prior S1, graph occurrence and runtime contract dependencies remain as recorded above.
+
+### K4.1 audit resolution — preserve concrete judgment types
+
+Confirmed the root cause before editing using the existing empty-association K4.1 regression and the actual Pydantic adapter. The genuine canonical row held GuardJudgment. Serializing and deserializing the AnswerReview through its untagged ReviewRow.leaf union inferred PropositionJudgment for the same payload. Both schemas accept the common fields with an empty associations tuple, and the proposition arm supplies a default empty occurrences tuple. The exact projection comparison correctly rejected that changed payload.
+
+Hinglish walkthrough: pehle existing validator original review, claim/obligation row references aur typed facts check karta hai. _detach_review canonical row ka concrete type lekar usi schema se leaf JSON mein serialize aur deserialize karta hai. Empty list se type guess karne ki zaroorat khatam ho jati hai. Baaki review metadata ka JSON round trip rows ke bina hota hai. Phir validated RowKey lookup se har claim aur obligation group ko wahi detached canonical row milti hai. Fields, scope, findings, supporting IDs aur citation lineage preserve hote hain. Projection ki exact validation ab bhi chalti hai. Copy work is linear in the serialized metadata, leaf payloads, and group row references.
+
+The original recovery regression remained in place and passed. A linked guard obligation with zero associations now projects to MISSING with zero attempts; its fail-on-call reader was untouched. Four new K3 cases check GuardJudgment and PropositionJudgment with empty and populated associations, scope and typed facts, detached leaf identity, claim trace equality, canonical row sharing and successful projection. Existing malformed-handoff and source-only runtime tests passed.
+
+| Offline run | Passed |
+| --- | ---: |
+| K4.1 audit | 27 |
+| K3 diagnosis including new round-trip regressions | 233 |
+| All prior EERE test files including new round-trip regressions | 494 |
+| EERE with coverage | 521 |
+| Shared integration | 19 |
+| Full repository | 859 |
+
+Runs overlap. All reported zero failures, skips, xfails and deselections. Existing offline Python environment used. EERE coverage is 1,499/1,504 statements (99.67%) and 581/588 branches (98.81%). diagnosis.py is 432/432 statements and 241/242 branches. recovery.py is 138/141 statements (97.87%) and 31/34 branches (91.18%). Remaining recovery arcs are 114→115 (cross-file guard gap), 118→127 (cross-file definition citation), and 123→124 (multiple definition citation gaps). Current genuine K2 routes do not emit those combinations. Existing defenses remain without artificial coverage fixtures.
+
+Ruff lint, formatting for 45 files and tracked/untracked whitespace checks passed. This resolution edited diagnosis.py, test_diagnosis.py and this log. Earlier K4.1 recovery implementation and audit tests were preserved. K4.2 implementation awaits explicit approval.
+
+
+## K4.2 — Bounded FOLLOW_GRAPH recovery
+
+Verified feature/eere-evaluation at 64125f4ac31fad370b8e8a770a2038a5f7fbe3fb. Before edits, offline verification reproduced 859 repository tests, 521 EERE tests, 19 integration tests, 1,499/1,504 statements and 581/588 branches. The approved diagnosis round-trip fix and its tests were preserved byte-for-byte.
+
+### Theory and worked example
+
+FOLLOW_GRAPH ko parcel tracking ki tarah samjho. Tracking ID aur scan location pehle establish hoti hain. Us scan se recorded destination candidate milta hai. Expected destination bolne se pending scan resolve nahi hota. Idhar K3 ka OpenBinding ek independently observed, exact K2 call site se aata hai. Agar graph edge missing ho, OccurrenceGap se ek source spelling aur zero initial graph candidates chahiye. Pinned repo/full commit, caller symbol ID, file/span aur spelling plan banate hain. Answer ki claimed target ID plan mein supply nahi hoti.
+
+Example mein dispatch() line 8 par send() call karti hai aur existing edge unresolved hai. Default local follow wahi unresolved edge return karta hai. Shared result MISSING hai. Scoped test provider agar worker.py ki send definition ka already-resolved edge return karta hai, K2 call citation aur target declaration reverify karta hai. Assertion agree kare aur group unconditional support establish kare toh SATISFIED. Agar provider wrong declaration return kare, duplicate edges de, ya group competing assignment ho, evidence candidate ki tarah available rehta hai aur result MISSING rehta hai. Source-observed ambiguity mein execution plan nahi banta. Static graph output runtime execution establish nahi karta.
+
+### Source walkthrough
+
+| src/eere/recovery.py | Hinglish explanation |
+| --- | --- |
+| 245–253 | _replay_original existing review_answer reuse karta hai. Explicit pinned obligation batch se review run hone ke baad original inventory origin aur previous answer ID retain hote hain. READ_SOURCE preflight bhi same helper reuse karta hai. |
+| 379–407 | Frozen FollowGraphPlan scope, row, caller, span aur spelling store karta hai. Deterministic JSON target declared callee se independent hai. matches() sirf CALLS edge aur exact caller/site/spelling tuple accept karta hai. |
+| 411–424 | FollowGraphBatch provider ki scoped ordered tuple hai. Outcome original edges aur found graph edges alag hold karta hai. Duplicate rows aur ordered candidate IDs preserve hote hain. |
+| 427–467 | _follow_plan single diagnosed call-target row check karta hai. OpenBinding se confirmed binding spelling aati hai. Missing-edge case mein unique observed source spelling chahiye. Known ambiguous occurrence ko choose nahi karte. Conditional link ke case mein action possible hai aur candidate support group level par conditional rehta hai. |
+| 470–483 | Public planner K3 projection aur actual K2 replay ke through deterministic target return karta hai. |
+| 486–519 | Default provider scoped original slice return karta hai. Injected provider same query/revision/answer scope, ordered tuple, exact occurrence aur shared graph integrity follow karta hai. Batch atomic validate hota hai. Invalid response ya I/O failure ek failed attempt hai aur absence establish nahi karta. |
+| 522–535 | Ordered overlay requested occurrence ki edges replace karta hai. Unrelated edges aur original graph preserve hote hain. Missing initial edge par observed edges append hote hain. |
+| 538–594 | Executor K3/history/budget validation ke baad actual K2 replay se graph bind karta hai. Zero/exhausted budget par provider call nahi hota. One follow run se one consecutive attempt append hota hai. |
+| 595–end | Existing answer, citations aur lineage ke saath separate candidate graph review chalta hai. Accept only K2 group-level support. Shared attempt found_evidence_ids empty hai kyunki graph relations source evidence IDs nahi carry karte. Actual graph candidates outcome.found_edges mein hain. Shared validate_recovery_result har returned outcome par chalta hai. |
+
+### Complexity, provenance and boundaries
+
+Traversal scope is one pinned occurrence and one provider invocation. The baseline adapter filters G pinned edges in O(G). Validate and retain R returned edges in O(R + their candidate/condition fields). Candidate overlay is O(G + R) time and space. End-to-end work additionally includes original K2 replay, candidate K2 review, K3 comparison, pinned rereads and existing conflict checks. Tuple order is significant. Duplicate relationship records remain legal. Duplicate candidate IDs within one uncertain edge remain invalid under GraphRelationship. Provider responses may reference existing symbol/file records at the pinned snapshot; the current milestone adds neither actual upstream graph resolution nor runtime authenticity. Scope and semantic source checks establish consistency. S1 exact pinned decoded maps, S4 occurrence and resolution convention alignment, versioned claim-local citations and a real producer replay remain outstanding.
+
+### Actual errors, verification and coverage audit
+
+The first implementation's 48 recovery tests passed. Ruff initially flagged TRY004 for rejecting a response list with ValueError. Corrected the explicit malformed-type path to TypeError and kept it inside the rejected-result boundary. Added two meaningful regressions for the ordered unrelated edge overlay and a valid diagnosed call link with empty reviewed associations. Prior judgement type round-trip regressions still pass.
+
+| Offline run | Passed |
+| --- | ---: |
+| K4.2 | 23 |
+| K4.1 audit | 27 |
+| All pre-K4 EERE files including serialization regressions | 494 |
+| Shared integration | 19 |
+| EERE with coverage | 544 |
+| Full repository | 882 |
+
+Runs overlap. Zero failures, skips, xfails and deselections. Python 3.11.9 existing venv and all four offline UV settings. Ruff lint, formatting for 45 files and tracked/untracked whitespace checks passed. EERE coverage 1,607/1,612 statements (99.69%) and 616/624 branches (98.72%). recovery.py 246/249 statements (98.80%) and 66/70 branches (94.29%). There are three unchanged READ_SOURCE defensive checks at 127, 136, 139 for contradictory file/count combinations not emitted by genuine K2 routes. The remaining graph arc 530→527 would skip a second existing matching edge during overlay. Preflight prevents executing a recovery for duplicate original edges. Returned duplicates are covered and remain ambiguous. No coverage exclusions or synthetic calls into that unreachable path.
+
+### Interview questions
+
+- **Do unresolved edges justify a resolved target?** Existing uncertainty remains. An independently supplied resolved edge still needs pinned provenance and K2 semantic support.
+- **Why are candidate graph edges stored separately?** GraphRelationship has no shared SourceEvidence ID. The attempt remains auditable and verified citations keep their original IDs.
+- **How do duplicates affect determinism?** Preserve producer order and duplicate occurrences. K2 can then report ambiguity rather than accidentally treating one deduplicated edge as a unique call.
+
+### K4.3 proposal only
+
+SEARCH_CHUNKS broadens a typed unresolved gap when exact source or graph recovery cannot supply enough evidence. Start with one bounded local adapter call tied to repo/full commit, query, answer version and obligation. Use typed gap and known lexical identifiers to build a deterministic search request. Validate returned RetrievalResult and chunk IDs against pinned maps and preserve ranked candidates. Bind any candidate citation to exact SourceEvidence, then use K2 before promoting support. Test valid support, irrelevant and duplicate hits, stale revisions, empty and failed search, budget, deterministic replay, and no runtime promotion. Dinesh's actual retrieval convention and real integration remain dependencies. Implementation awaits approval.
+
+
+## R6 — Unicode definition evidence verification
+
+Branch feature/eere-evaluation at 64125f4ac31fad370b8e8a770a2038a5f7fbe3fb. Approved working-tree changes for K4.1, K4.2 and the K3 serialization correction were preserved. Before edits, offline runs reproduced 882 repository tests, 544 EERE tests, 1,607/1,612 statements and 616/624 branches. PR #2 reference: 97e1be6ddc7804708f8b340eb401f400b41a8a34.
+
+### Theory and the reproduced error
+
+Python identifier kisi function, class ya method ka name hai. Unicode mein ek hi logical name ki visual ya compatibility spellings alag ho sakti hain. Jaise invoice ki original spelling archival receipt par exactly rehni chahiye, compiler lookup ke liye canonical name use kar sakta hai. Python NFKC compatible forms ko normalize aur combining sequences ko compose karta hai. K2 ke pre-fix probe mein pinned def \u212aelvin(): pass ka AST name Kelvin tha. Graph aur shared symbol bhi Kelvin use karte the. Old regex raw source line par literal AST name dhundhti thi aur public verify_proposition ne INSUFFICIENT with continued_header return kiya. Source first-line par hi tha.
+
+```python
+import ast
+from unicodedata import normalize
+
+raw = "\u212aelvin"
+assert normalize("NFKC", raw) == "Kelvin"
+assert ast.parse(f"def {raw}(): pass").body[0].name == "Kelvin"
+assert raw != "Kelvin"
+```
+
+Tokenization Python text ko keywords, names aur punctuation mein divide karti hai. Python 3.11 stdlib tokenizer cafe followed by a combining acute mark ko NAME aur ERRORTOKEN mein split kar sakta hai, even though ast.parse valid identifier accept karta hai. Incomplete header par poora token stream eagerly read karne se TokenError aa sakta hai. Isliye new check lazily sirf header keyword tokens consume karti hai, phir original line se complete identifier leti hai. Source code AST mein parse hua; analyzed code execute nahi hua.
+
+### Implementation walkthrough
+
+| src/eere/verification.py | Hinglish explanation |
+| --- | --- |
+| 177–183 | AST node kind se exact keyword sequence choose hoti hai: class, def, ya async def. |
+| 185–192 | Original physical header ka leading indentation hata kar lazy tokenize generator banate hain. Exact NAME keyword tokens check hote hain. Agar async aur def alag physical lines par hain, conservative first-line check false rehta hai. |
+| 194–202 | Last keyword ke end column ke baad spelling ki original slice first header delimiter tak read hoti hai. isidentifier() full identifier validate karta hai. NFKC sirf isi spelling par lagti hai aur normalized name AST name se exact compare hota hai. Case folding aur whole-source normalization ki zaroorat nahi hai. |
+| 205–232 | AST parse aur original lexical owner, symbol kind, AST definition range aur declaration indexing reuse hote hain. Existing graph and citation checks same identities compare karte hain. A name genuinely outside the first physical line stays unsupported. |
+
+For D declarations and respective header lengths H, the new work is linear in sum(H), with O(max(H)) transient memory for line/token slices and normalized spelling, in addition to existing source splitting and AST costs. The derived source ID and evidence ID still use pinned file and inclusive lines. SourceEvidence and CitedSpan retain original Unicode spelling, CR/LF/CRLF, and terminating-newline presence. Normalization never substitutes evidence or proves runtime execution.
+
+### Actual failures and regressions
+
+The first focused symbol run had 62 passes and four setup failures. K1's existing question rules did not generate definition obligations for several non-ASCII normalized names. Those test cases now pass explicit shared definition obligations to isolate K2. The Kelvin and ASCII cases continue through the genuine K1 path. K1 grammar remains an existing integration limitation for arbitrary Unicode query names.
+
+Fifteen R6 cases cover ASCII, Kelvin, decomposed café, Other_ID_Start, async functions, classes and methods, continuation where the name stays on the cited line, differently normalized/cased assertions, malformed headers, supported and unsupported continuations, exact line-ending retention and Unicode call-target verification. Negative tests assert MISMATCH or INSUFFICIENT and empty supporting IDs. Positive tests bind the original citation ID, exact raw text, full definition range and symbol target.
+
+### Pending combined historical S1 → S2 → S3 → K2 regression
+
+S1/S2/S3 implementations are absent from the current checked-out branch. Isolated K2 is ready. The historical combined regression is prepared as this fixture and assertion sequence for the authorized integration branch:
+
+1. In a temporary fixture Git repository, commit a decorated Kelvin-sign definition with mixed CR/LF/CRLF and a distinctive original literal. Save commit A. Advance to B with a different literal and leave a third literal in the working tree.
+2. Call ingest_snapshot pinned to A, then parse_snapshot and extract_snapshot_symbols using the accepted S1 maps and same retained AST. Assert S3 emits normalized Kelvin, the expected definition range after the decorator, and the file/symbol IDs scoped to A.
+3. Use that real S3 symbol plus a shared GraphNode and same-revision DEFINES edge in the K2 fixture. Build SourceEvidence from the exact A header location and run shared validate_evidence, trace_claim_provenance and verify_proposition. Assert SUPPORTED, original Kelvin sign and exact line terminator, expected citation ID, and the same S3 symbol ID and definition range.
+4. Reject B or working-tree citations in the A verification. Compare B's own IDs and literal to A and assert different evidence/symbol IDs. Runtime remains open with static source.
+
+Historical producer-to-EERE readiness remains pending until that regression actually runs on a combined integration branch. S1 decoded-source provenance, S3 trusted unmodified AST, graph occurrence conventions and versioned claim-local citation dependencies remain applicable.
+
+### Offline verification
+
+Existing Python 3.11.9. UV_NO_SYNC=1, UV_OFFLINE=1, UV_NO_ENV_FILE=1 and UV_PYTHON_DOWNLOADS=never. Runs overlap.
+
+| Run | Passed | Failed | Skipped | Xfailed | Deselected |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Focused R6 | 15 | 0 | 0 | 0 | 0 |
+| Previous K1–K3, including serialization regressions | 494 | 0 | 0 | 0 | 0 |
+| K4.1 audit | 27 | 0 | 0 | 0 | 0 |
+| K4.2 | 23 | 0 | 0 | 0 | 0 |
+| Shared integration | 19 | 0 | 0 | 0 | 0 |
+| All EERE | 559 | 0 | 0 | 0 | 0 |
+| Full repository | 897 | 0 | 0 | 0 | 0 |
+
+| EERE module | Statements | Branches |
+| --- | ---: | ---: |
+| verification.py | 284/284 | 107/108 |
+| diagnosis.py | 432/432 | 241/242 |
+| diagnostic_types.py | 145/145 | 16/16 |
+| guards.py | 187/189 | 74/76 |
+| obligations.py | 102/102 | 44/44 |
+| recovery.py | 246/249 | 66/70 |
+| review.py | 227/227 | 74/74 |
+| Total | 1,623/1,628 (99.69%) | 622/630 (98.73%) |
+
+New header logic is covered. Remaining verifier arc 670→677 is unchanged empty-file syntax loading behind a validated source site. Existing misses are the diagnosis reason fallback, guard header trivia skips, READ_SOURCE contradictory diagnostic defenses, and FOLLOW_GRAPH's second existing matching edge, prevented by execution preflight. Ruff, formatting for 45 files, and tracked/untracked whitespace passed.
+
+### Interview questions
+
+- **Why not apply NFKC to the whole file?** It could alter literals, comments, quoteable evidence and coordinates. Normalize only the identifier being compared.
+- **Can a tokenizer produce a different token boundary from the AST parser for Unicode?** Yes. The Python 3.11 combining mark probe did. Use exact physical spelling validated as an identifier and compare its normalized semantic value.
+- **Why does a case mismatch stay open?** Python uses case-sensitive identifiers. NFKC handles compatibility equivalence, while case folding would incorrectly equate distinct names.
+
+R6 changed only verification.py, test_symbol_verification.py and this member log. R6 completion and K4.3 implementation await explicit approval.
+
+
+## K4.3 — Bounded SEARCH_CHUNKS recovery
+
+Verified feature/eere-evaluation at 64125f4ac31fad370b8e8a770a2038a5f7fbe3fb. Offline baseline reproduced 897 repository tests, 559 EERE tests, 1,623/1,628 statements and 622/630 branches. R6 isolated K2 acceptance, the K3 serialization correction, and prior K4 work were preserved.
+
+### Theory and example
+
+Library catalogue mein highest-ranked book pehle mil sakti hai, par answer ka proof actual page se aata hai. Billing fixture mein search provider ka highest BM25 score send ki separate definition ko milta hai. Lower-ranked chunk lines 2–4 se outer aur inner guards milte hain. Dono hits original order, score, rank aur run identity ke saath saved hain. K2 guard verifier lower-ranked citation ko support ke liye accept karta hai. Irrelevant result attempt ki found list mein rahta hai. Ek hi chunk different retrieval runs mein appear ho sakta hai. Do chunker versions same location bhi return kar sakte hain. Ranking provenance preserved hai; citation list mein same pinned span ka evidence ID ek baar aata hai.
+
+A RecoveryAttempt counts one real provider invocation. The attempt can succeed with zero hits, fail with an I/O error, or reject a malformed batch. Empty or malformed retrieval keeps a valid open obligation MISSING. Existing authoritative UNAVAILABLE and runtime restrictions still apply. A repeated request requires an explicit invocation with budget; no retries are scheduled here.
+
+### Code walkthrough
+
+| src/eere/recovery.py | Hinglish explanation |
+| --- | --- |
+| 225–257 | READ_SOURCE ka original deterministic version key preserve karte hue shared answer builder reuse hota hai. Builder selected claim mein candidate IDs append karta hai, dict.fromkeys se order-preserving deduplication karta hai aur UUID5 se separate answer identity banata hai. |
+| 646–688 | Frozen plan original query, answer, pinned revision aur row se tied hai. UserQuery request deterministic lexical terms carry karti hai. Target JSON includes scope, row, request text and hit limit. Batch original ranking records and chunk inventory retain karti hai. |
+| 691–733 | Positive hit limit validate hota hai. Single open reviewed row chahiye, with CitationGap or GuardGap. Identifier reviewed call spelling se aata hai, ya symbol qualified name se when no spelling is available. Diagnostic reason codes structured tags ke roop mein use hote hain. |
+| 736–754 | Public planner pehle K3 projection validate karta hai. Phir original scope se deterministic plan nikalta hai. Planning invokes no provider. |
+| 757–794 | One callback returns scoped batch. Echoed scope/request, tuple type, hit limit, shared record models, query identity aur run uniqueness check hote hain. Chunk inventory must exactly back ranked hits. validate_chunk reads exact pinned source text, including physical line endings. A malformed record rejects the whole batch before citations are produced. |
+| 797–804 | Ranked hits first-seen location order mein SourceEvidence bante hain through evidence_id_for. Shared ranking records retain duplicates permitted across runs, and same-span chunks may retain distinct chunk IDs. |
+| 807–end | K3 history and budget validate karo, then original K2 replay graph/source handoff confirm karta hai. Budget available ho toh one search execute karo. Candidate answer aur review separately run hote hain. Established group support with a retrieved citation is required before SATISFIED. One consecutive attempt records unique found evidence IDs and every returned shared RecoveryResult is validated. |
+
+### Complexity, tests and limits
+
+For H hits and C unique chunks within the caller's cap, ranking/ID validation and candidate deduplication take O(H + C) expected time and O(H + C) storage besides records and text. Pinned span validation uses the existing reader, so it may scan each containing file once per validated chunk; the existing K2 replay and candidate-review parsing and graph costs are additional. No relevance scores are compared across different retrieval methods. One provider call and bounded accepted hits do not impose a provider runtime or byte limit.
+
+The first post-implementation focused file run passed all 72 cases then present. Additional regressions exercised definition support, wrong guard assertion, stale input/changed graph, unordered response, and open findings without a searchable gap. There were no failing test or lint runs during this implementation.
+
+| Offline run | Passed |
+| --- | ---: |
+| K4.3 | 28 |
+| K4.1 audit | 27 |
+| K4.2 | 23 |
+| Pre-K4 EERE files including R6 and K3 serialization tests | 509 |
+| Shared integration | 19 |
+| All EERE with coverage | 587 |
+| Full repository | 925 |
+
+All runs overlap and reported zero failures, skips, xfails and deselections. Existing offline Python environment used. EERE coverage 1,736/1,741 statements (99.71%) and 656/664 branches (98.80%). recovery.py coverage 359/362 statements (99.17%) and 100/104 branches (96.15%). Its remaining misses are the existing READ_SOURCE defensive paths at 134, 143 and 146 and the FOLLOW_GRAPH overlay arc 542→539 for a second original matching edge prevented by execution preflight. Ruff lint, formatting of 45 files and tracked/untracked whitespace checks passed.
+
+Dinesh's adapter still needs pinned exact-text chunks, stable chunker versions, bounded results, query/run IDs, ordered ranks, method and scorer versions, and raw scores on their respective scales. The approved provider is mocked. Real producer-to-EERE integration remains pending, including S1–S3 historical source replay, graph occurrence conventions and Dinesh's versioned answer/citation handoff. K1 question grammar still does not recognize some Unicode names despite the isolated R6 verifier correction.
+
+### Interview questions
+
+- **Why can rank 1 appear only as found evidence?** Rank measures retrieval preference. K2 verifies whether the pinned source span establishes the particular assertion.
+- **Why keep duplicate ranks from different runs?** Rank scope is per run. Separate run IDs preserve independent ranking provenance. The same chunk or rank repeated within one run is invalid.
+- **Why generate a candidate answer ID?** Its citations differ from the original answer. Verification needs to preserve both versions and their lineage.
+- **What does an empty bounded search establish?** Only that this action returned no candidates. It leaves availability and runtime execution open.
+
+### K4.4 proposal only
+
+CHECK_RUN_RECORD would make one bounded producer lookup for a diagnosed runtime gap when a concrete producer/run identity and approved evidence contract are available. Plan scope from the pinned repository, commit, query, answer and actual job ID. Validate any returned observation and provenance before attributing execution. Wrong-job or stale records, empty results, provider errors and zero budget should remain explicit tests. Preserve MISSING without authoritative support. Implementation requires explicit approval and any necessary producer-contract review.
+
+
+## K4.4 — CHECK_RUN_RECORD and final K4 replay
+
+Kamlesh approved K4.3 and authorized K4.4. The starting checkout was feature/eere-evaluation at 64125f4ac31fad370b8e8a770a2038a5f7fbe3fb, with an empty index and seven existing changed paths. Baseline replay reproduced 925 repository passes, 1,736/1,741 EERE statements and 656/664 branches. Existing K3 serialization, R6 and K4.1–K4.3 changes were preserved.
+
+### Theory and implementation in Hinglish
+
+Courier ka dispatch rule dekh kar pata lagta hai ki parcel kab bhejna chahiye. Us parcel ki tracking ke liye courier aur exact tracking ID separately chahiye. Billing mein lines 2–4 ka source `ready` aur `approved` guards establish kar sakta hai. Job ka exact ID aur producer independently established hon tabhi runtime record lookup plan banega. "Last job" text se ID guess karna unsafe hai. Provider ka "record available" response record availability ki declaration hai. Current contracts se `send()` ka execution ya non-execution verify nahi hota.
+
+```python
+plan = plan_check_run_record(context, obligation_id, known_targets=(known_target,))
+if plan is not None:
+    outcome = recover_check_run_record(
+        context, obligation_id, max_recovery_attempts=1,
+        known_targets=(known_target,), provider=mock_provider,
+    )
+```
+
+Pehli line K3 handoff validate karti hai aur unique exact target return karti hai. Doosri line sirf eligible case run karti hai. Recovery function khud budget, history, scope aur original review fir validate karta hai. Last arguments external identity aur callback ko separate rakhte hain. `(known_target,)` ek tuple hai. Trailing comma single entry ko tuple banata hai.
+
+| Code | Hinglish walkthrough |
+| --- | --- |
+| recovery.py 918–939 | `RunRecordPlan` pinned query, revision, answer, obligation aur producer/run/record selector carry karta hai. JSON target same input par same rahega. Frozen batch producer facts aur references rakhti hai, frozen outcome shared result ke saath separate batch rakhta hai. |
+| recovery.py 942–967 | Har supplied target model aur scope se check hota hai. Set identical target duplicates deduplicate karta hai. Do distinct selectors ambiguous hain, isliye lookup plan nahi banta. Ek selector ke saath K3 ka typed `MissingRuntime` finding bhi chahiye. Omitted runtime obligation bina aise finding ke open rehti hai. |
+| recovery.py 970–988 | Public planner K3 projection validate karke obligation view choose karta hai. Planning zero calls aur zero attempts karti hai. |
+| recovery.py 991–1014 | Each response tuple ki limit eight hai. Existing K3 validator pinned resource allowlist aur provenance references check karta hai. Wrong scope, contradictory facts aur unsupported authentication reject hote hain. Cross-obligation aur orphan references reject hote hain. Accepted tuple order preserve hota hai. |
+| recovery.py 1017–1056 | History aur budget pehle check hote hain. Existing attempts copy hote hain. Budget khatam ho toh provider invoke nahi hota. Invalid callback reject hota hai. |
+| recovery.py 1057–1087 | Original K2 review replay hota hai. Callback exactly ek baar invoke hota hai. Callback ke exception ko usi boundary par handle karke actual failed attempt count hota hai. Response validation separately hoti hai. Attempt ke found IDs empty hain kyunki runtime observations source citations nahi hain. |
+| recovery.py 1088–1102 | Original result status and support preserve hote hain. Runtime status `MISSING` hai. Final shared result validate hota hai. Batch separately return hoti hai aur answer unchanged rehta hai. |
+
+### Algorithm, regressions and engineering decisions
+
+For T supplied target selectors, F findings on the chosen obligation, and H retained history entries, selector validation and deduplication take expected O(T + F) time and O(T) space. The action copies O(H) attempt references. At most one external callback runs. For B returned facts and P references, response identity, provenance and conflict indexing take expected O(B + P) time and O(B + P) space, with B and P each capped at eight. Existing K3 projection validation, history evidence validation and K2 replay add their own review, graph and pinned source costs. The response bound limits accepted records, not call latency or the size of a producer's internal work. A synchronous mock has no external service or timeout contract.
+
+The first recovery test run reported 78 passes and 27 failures: the new fixture selected the first billing obligation, which is the branch condition. The fixture now selects by `ObligationKind.RUNTIME_OBSERVATION`, after which all 105 cases then present passed. The final replay added the 106th recovery test. It uses an actual incomplete READ_SOURCE attempt as history for SEARCH_CHUNKS, checks the retrieved irrelevant chunk stays only in found IDs, runs FOLLOW_GRAPH with a cross-file target, and checks CHECK_RUN_RECORD keeps a negative runtime assertion open. The four outputs and original answers are checked on replay, including full revision scope. Ruff initially flagged broad exception handling. The exception catch is limited to the external provider call with a documented lint exception so any ordinary provider failure counts as one executed attempt, while internal bugs outside the call and validation boundary still surface. Exception payloads are not returned or logged.
+
+### Offline verification
+
+| Separate run | Passed |
+| --- | ---: |
+| K4.1 audit | 27 |
+| K4.2 | 23 |
+| K4.3 | 28 |
+| K4.4 and final K4 replay | 28 |
+| Pre-K4 EERE regressions, including R6 and the K3 serialization fix | 509 |
+| All EERE | 615 |
+| Shared integration | 19 |
+| Full repository with EERE coverage | 953 |
+
+Runs overlap. Failed 0, skipped 0, xfailed 0, deselected 0. Python 3.11.9 and the existing offline environment with sync, uv dotenv loading and interpreter downloads disabled. Ruff lint, formatting (45 files) and tracked/untracked Git whitespace checks passed. EERE coverage: 1,806/1,811 statements (99.72%) and 676/684 branches (98.83%). recovery.py: 429/432 statements (99.31%) and 120/124 branches (96.77%). New runtime recovery paths were covered. Earlier defensive READ_SOURCE paths at 138, 147 and 150 reject contradictory cross-file or count combinations that genuine K2 routes do not emit. The graph overlay arc 546→543 would encounter a second matching original edge, blocked at execution preflight. Other EERE misses are the diagnosis reason with no descriptions (705→707), token skipping around guard expressions (guards.py 110 and 117), and the verifier's empty-file fast path (670→677).
+
+### Pending integrations and limitations
+
+The mock lookup requires a caller with an independently established exact producer/run/record ID. It validates the declared identity and provenance on the returned facts. It does not authenticate a live producer or establish execution, non-execution or authoritative unavailability. A genuine producer contract would need team approval, including how to bind run and event identity to a pinned revision and how to validate producer authority. Dinesh's real retrieval adapter and versioned answer/citation handoff still need coverage against pinned outputs. Subrat's graph occurrence conventions and the historical S1–S3 pinned-source Unicode test remain pending approved integration. The K1 question grammar still misses some Unicode identifier forms that the isolated R6 verifier supports.
+
+### Interview questions
+
+- **Why require both a producer and a run ID?** Opaque run IDs are meaningful inside a producer namespace. A matching ID from another producer could refer to a completely different execution.
+- **Why keep availability observations separate from source evidence IDs?** Shared evidence IDs presently represent static source. A runtime declaration can be preserved for inspection without being promoted to verified execution.
+- **Why does an empty response record an attempt?** The callback executed. An unplanned or budget-blocked lookup never calls the provider, so no attempt was made.
+- **How can the replay check support separately from discovery?** It checks that both retrieved chunks have found IDs, and that only the useful retrieved citation contributes to the K2 supporting set. Graph and runtime records have their own observed outputs.
+- **Why do contradictory facts reject the batch?** Accepting one based on response order would make the result arbitrary. Rejecting the set preserves uncertainty and counts the actual attempt.
+
+### K5 proposal only — budget-aware self-correction
+
+Budget ko prepaid plan samjho. Pehle existing proof check karo. Agar obligation already supported hai toh call ka cost zero hai. Har manual action ke baad history serialize karo. Next orchestration milestone should use the approved per-obligation limit and an ordered action policy over structured gaps. Track obligation, action, target, pinned revision and verified support. An ID newly found but irrelevant is no progress. Stop when established support is reached, applicable authorized unavailability is established, no useful novel step remains, or budget is exhausted. The current runtime capability still leaves runtime gaps open. Ask Dinesh for a fresh version linked to the original when verified evidence warrants a revision. Proposed files are `src/eere/correction.py` and `tests/eere/test_correction.py`. Test zero budget with direct support, exact budget boundary, duplicates, irrelevant new evidence, pinned revision mismatch, consecutive attempt numbers, answer lineage, and explicit stop reasons. Implementation requires a new approval.

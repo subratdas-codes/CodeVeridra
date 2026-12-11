@@ -327,6 +327,10 @@ class DiagnosisReport:
 
 
 _REVIEW = TypeAdapter(k2.AnswerReview)
+_JUDGMENTS = {
+    GuardJudgment: TypeAdapter(GuardJudgment),
+    PropositionJudgment: TypeAdapter(PropositionJudgment),
+}
 
 
 def _check_summary(actual, rows, affected, *, gaps=False, empty=k2.ReviewState.OPEN):
@@ -483,6 +487,51 @@ def _check_review(review, query, answer, evidence, files, source_texts):
     )
 
 
+def _detach_review(review: k2.AnswerReview) -> k2.AnswerReview:
+    """Copy validated canonical rows using their concrete judgment schemas."""
+    rows = []
+    for row in review.summary.rows:
+        # An empty association list fits either arm of ReviewRow's JSON union.
+        codec = _JUDGMENTS[type(row.leaf)]
+        rows.append(
+            replace(
+                row,
+                key=k2.RowKey.model_validate(row.key.model_dump()),
+                leaf=codec.validate_json(codec.dump_json(row.leaf, warnings="error")),
+            )
+        )
+    rows_by_key = {row.key: row for row in rows}
+
+    def without_rows(group):
+        return replace(group, summary=replace(group.summary, rows=()))
+
+    shell = replace(
+        without_rows(review),
+        claims=tuple(without_rows(group) for group in review.claims),
+        obligations=tuple(without_rows(group) for group in review.obligations),
+    )
+    detached = _REVIEW.validate_json(_REVIEW.dump_json(shell, warnings="error"))
+
+    def restore_group(group, original):
+        members = tuple(rows_by_key[row.key] for row in original.summary.rows)
+        return replace(group, summary=replace(group.summary, rows=members))
+
+    return replace(
+        detached,
+        summary=replace(detached.summary, rows=tuple(rows)),
+        claims=tuple(
+            restore_group(group, original)
+            for group, original in zip(detached.claims, review.claims, strict=True)
+        ),
+        obligations=tuple(
+            restore_group(group, original)
+            for group, original in zip(
+                detached.obligations, review.obligations, strict=True
+            )
+        ),
+    )
+
+
 def diagnose_review(
     review: k2.AnswerReview,
     *,
@@ -494,16 +543,7 @@ def diagnose_review(
 ) -> DiagnosisReport:
     """Project an internally consistent review into immutable claim and obligation views."""
     _check_review(review, query, answer, evidence, files, source_texts)
-    # Validate and detach nested transport records, including copies made with model_copy.
-    review = _REVIEW.validate_json(_REVIEW.dump_json(review, warnings="error"))
-    # A transport round trip materializes each group copy. Share the canonical
-    # row so both views retain exactly the same occurrence and fact records.
-    rows_by_key = {row.key: row for row in review.summary.rows}
-
-    def canonical_group(group):
-        rows = tuple(rows_by_key[row.key] for row in group.summary.rows)
-        return replace(group, summary=replace(group.summary, rows=rows))
-
+    review = _detach_review(review)
     findings, by_claim, by_obligation = _finding_index(review)
     return DiagnosisReport(
         review.query_id,
@@ -515,13 +555,11 @@ def diagnose_review(
         review.conflicts,
         tuple(findings),
         tuple(
-            ClaimDiagnosis(tuple(by_claim[c.trace.claim_index]), canonical_group(c))
+            ClaimDiagnosis(tuple(by_claim[c.trace.claim_index]), c)
             for c in review.claims
         ),
         tuple(
-            ObligationDiagnosis(
-                tuple(by_obligation[o.obligation.obligation_id]), canonical_group(o)
-            )
+            ObligationDiagnosis(tuple(by_obligation[o.obligation.obligation_id]), o)
             for o in review.obligations
         ),
     )
