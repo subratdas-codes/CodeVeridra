@@ -235,4 +235,51 @@ The initial index contained just the line-4 call `send()` in `billing.py` at com
 
 On Windows with Python 3.11.18, one synthetic file, seven chunks and one guarded edge, 100 repetitions after one warm-up gave median times of 0.283 ms for the targeted callback and 0.308 ms for revision. Each iteration made one graph search and one mock provider call. Timings exclude fixture construction, indexing and Member 3 verification. The lexical deduplication test initially overlooked that `approved` also appears in the function header. Marking the already-known header explicitly tests reaching a new span past duplicate chunk versions without assuming semantic BM25 ranking.
 
-D8 is complete on Member 2’s side. Real EERE orchestration, verifier decisions, and runtime data remain integration dependencies. Consolidated review awaits Dinesh’s approval.
+D8 is complete on Member 2's side. Real EERE orchestration, verifier decisions, and runtime data remain integration dependencies. Consolidated review awaits Dinesh's approval.
+
+## R1 · Historical pipeline integration
+
+After PR #2 merge (6664c9f → 96223b0), synchronized feature/retrieval-pipeline with origin/develop at c52e3d2. Implemented historical integration test `tests/integration/test_historical_pipeline.py` exercising the complete S1→S2→S3→D1→validate_chunk pipeline on a real Git repository with:
+
+- Two committed revisions (A and B) with differing source content.
+- A dirty working-tree modification after revision B.
+- Unicode identifier (U+212A KELVIN SIGN, normalizes to 'Kelvin' in AST).
+- Mixed CRLF, CR, and LF line endings.
+- Decorator exclusion and nested class/method definitions.
+- No final terminator on last line.
+
+Verified:
+1. Historical chunks come from revision A, not HEAD or dirty working tree.
+2. Exact source text, line endings, file IDs, and chunk IDs preserved.
+3. Python NFKC identifier normalization (U+212A → 'Kelvin') handled correctly.
+4. Overlap=0 reconstruction produces exact non-overlapping coverage.
+5. Overlap=1 boundary behavior validated separately.
+6. Cross-revision rejection via `validate_chunk` contract (different repository snapshot).
+7. Empty-file and syntax-rejection behavior through full pipeline.
+8. Static definitions never claimed as execution evidence.
+
+All 13 R1 tests pass. Combined regression suite: 1030 tests pass (post-merge baseline 1017 + 13 R1). Ruff lint and format clean. No new dependencies. No shared-schema changes.
+
+## R1 · Final corrections and publication
+
+Applied Phase 3D corrections:
+- **R1-C**: Fixture now has genuinely unterminated final line (`return 2` without LF). Verified exact terminators per line.
+- **R1-D**: Asserted explicit chunk spans `[(1,1), (2,4), (5,7)]` for overlap=0; overlap=1 behavior validated separately.
+- **R1-E**: Empty file test extended through S1→S2→S3→D1; `chunk_file` returns empty list. Rejected source verified excluded from S3 symbol inventory.
+- **R1-G**: Independent `_manual_physical_lines` oracle splits on CRLF/CR/LF without StringIO. Verified exact terminators per line.
+
+Environment findings:
+- Python 3.11.18 vs pinned 3.11.9: minor version mismatch, no functional impact.
+- pytest exit code 1 was caused by `pytest_cacheprovider` permission warning on Windows temp dir. Disabled via `-p no:cacheprovider`; all 1030 tests pass with exit code 0.
+- No unexpected Windows cache artifacts in `src/parsing/`.
+
+Measured test counts:
+- Post-merge baseline (after sync): 1017 tests.
+- R1 additions: 13 tests.
+- Final combined suite: 1030 tests (exit code 0 with cacheprovider disabled).
+- Shared integration: 19 tests.
+- All D1–D8 production/test files SHA-256 unchanged.
+
+Ruff lint and format: clean (55 files).
+No secrets in R1 test file.
+All D1–D8 production/test files SHA-256 verified unchanged.
