@@ -2153,3 +2153,158 @@ Closure verification used the existing offline Windows Python 3.11.9. Focused K7
 | EERE production modules | 2,306/2,311 (99.78%) | 869/878 (98.97%) |
 
 The remaining pilot branch is the final case-selector fallthrough in the six-case parameterized evidence check. Ruff lint, formatting for 62 files, and tracked and untracked whitespace checks passed. The repository-local Windows cache was absent; all six existing worker directories retained their metadata, and no closure coverage files remained. All four K7.1/K7.2 implementation and test hashes match the earlier baseline. Only this append and the K7.3 pilot test changed. HEAD remains 4a9aa12a1707a673d2c7a31c0748f459542ddfa1 and the index remains empty.
+
+
+## K1-G3 — Opt-in recognition candidate and development evaluation
+
+The candidate is separate from the existing default. `src/eere/obligations.py`, K2/K3 production routing, and the shared schemas retain their existing bytes. No independent blind dataset was created or consulted. The six K7.3 held-out questions were excluded from G3 development and recognition evaluation; their existing tests still belong to the full regression suite.
+
+### Simple Hinglish walkthrough
+
+1. **Clause scanner.** `_clauses()` offsets ke saath text scan karta hai. Backticks, quotes, aur balanced delimiters ke andar punctuation clauses ko split nahi karta. Dotted name ka dot preserve hota hai. Line break ke baad recognized lead ho tab clause split ho sakta hai; unsupported scope on a continuation line cannot disappear.
+2. **Full intent matching.** `_parse()` existing complete v1 clause forms pehle try karta hai. Naye bounded templates definition, call target, guard, aur runtime asks cover karte hain. Coordinated identifiers ek full list ki tarah validate hote hain. Malformed expression ya unsupported tail poore clause ko abstain kara sakta hai. A separate supported clause remains in the result.
+3. **References and Unicode.** `_References` prior named mentions track karta hai. Unique reference par runtime `it` resolve ho sakta hai. Multiple subjects, an unnamed callee, ya intervening unsupported candidate clause uncertainty preserve karta hai. Python identifier validity aur normalized keyword checks apply hote hain. NFKC optional anchor comparison ke liye use hota hai; raw subject obligation identity mein rehta hai. Conflicting normalized anchors yield no selected span. Anchored file metadata is revalidated before the existing pinned anchor check.
+4. **Identity and replay.** Candidate and offline legacy adapter structured records expose karte hain. Existing UUID constructor query, repository/commit, kind, exact target, scope, and occurrence preserve karta hai. Candidate result fingerprint version, query, ordered output, and abstentions bind karta hai. Existing generated K3 reviews still use v1. Candidate integration test explicitly replays its pinned inventory and supplies it through the existing `ObligationBatch` route.
+5. **Offline scoring.** `compare_recognition()` eligible pairs banata hai, then deterministic breadth-first augmenting paths maximum one-to-one matching find karte hain. Duplicate emissions denominator mein rehte hain aur extra credit nahi kamate. Scope/subject/revision checks label provenance preserve karte hain. `score_recognition()` exact registered split coverage enforce karta hai. Recall independent required obligations par hai. Completion, abstention, negative controls, anchor correctness, aur per-intent counts report hote hain. Accuracy gate uses exact fractions and is wired for later blind evaluation; the safety and replay gates require independent verification.
+
+**Actual development-only counts.** The development fixture has 120 scripted cases spanning four primary intents, 20 mixed-intent cases, and 20 negative controls. Frozen v1 matched 14/120 required obligations with 14/14 precision. The candidate matched 120/120 required obligations with 120/120 precision, completed 20/20 mixed-intent cases, and triggered zero negative controls. These are development fixture results and carry no blind quality or production readiness claim. Baseline empty inventories and explicit candidate abstention are reported separately.
+
+**Complexity and limitations.** A bounded rule table scans query text, indexes supplied anchor rows, and sorts emitted rows by source position. Let N be query length, A the number of anchor rows, and O the number of obligations. Typical work is O(N + A + O log O), plus emitted text serialization and validation. The scorer builds O(PG) pairings for P predictions and G gold rows and uses bounded iterative augmenting paths in O(P(E + P)) worst-case bookkeeping for E edges. Clause recognition intentionally remains bounded. It abstains from unsupported scope, malformed expressions, and unresolved novel references. Runtime recognition creates an evidence requirement, with no proof of an observed run. Candidate-only diagnostics and version metadata stay outside the production shared schemas.
+
+**Actual implementation issues.** The first combined focus run encountered pytest's duplicate-module collection error for the two approved test basenames. The evaluation regression file was renamed to `test_obligation_recognition_evaluation.py`; no pytest settings changed. Runtime matching initially consumed `execute` as a prefix inside `executed` and mistook the last character for a scope suffix. Complete verb-token boundaries and separate direct/indirect forms fixed the regression. Ruff also flagged two unnecessary `dict()` calls, which were replaced with literals.
+
+### Interview questions
+
+- **Precision aur recall mein difference kya hai?** Precision emitted obligations mein correct ka share hai. Recall independent required inventory mein recognized obligations ka share hai. Abstention on a required request lowers recall.
+- **Greedy match se galat score kaise aa sakta hai?** Agar first prediction do labels se match kar sakti hai aur second sirf ek se, greedy choice second ko block kar sakti hai. Augmenting path first match ko move karke dono count karta hai.
+- **NFKC ko UUID input mein kyun use nahi kiya?** Legacy raw spelling identity ka part hai. Normalized comparison search mein useful hai; use UUID key mein replace karne se historical replay change ho sakta hai.
+- **K3 candidate ko safely kaise replay karta hai?** Candidate repeat se ordered inventory and fingerprint check hota hai. Existing supplied-batch API scope validate karti hai. Default generated reviews v1 se regenerate hote hain.
+
+
+### Final offline verification
+
+Used existing Windows Python 3.11.9 with uv offline and sync, environment-file loading, and Python downloads disabled. The overlapping suites below all exited 0.
+
+| Check | Result |
+| --- | ---: |
+| K1-G3 focused | 47 passed |
+| EERE | 734 passed |
+| All evaluation | 288 passed |
+| Shared integration | 19 passed |
+| Full suite with statement and branch coverage | 1,733 passed in 88.47 s |
+| Ruff lint, formatting for 66 files, tracked/untracked whitespace | Passed |
+
+The full run retained all 1,686 baseline tests and added 47 K1-G3 tests. There were zero failures, skips, xfails, or deselections. Coverage extraction exited 0.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| Candidate recognizer | 220/223 (98.65%) | 73/76 (96.05%) |
+| Offline recognition evaluator | 209/216 (96.76%) | 66/72 (91.67%) |
+| EERE modules | 2,526/2,534 (99.68%) | 942/954 (98.74%) |
+| Evaluation modules | 1,466/1,481 (98.99%) | 446/460 (96.96%) |
+
+Remaining gaps include quote escaping, a malformed closing delimiter path, gold-validation rejection, one alternate matching traversal, and the blind-only scoring wrapper. Gate arithmetic was exercised with development reports. No actual blind gate result was produced. The repository-local Windows cache remained absent, all six prior worker directories retained their metadata, and no audit coverage files remained. The production K1 file, all five pending K7 code/test files, and the previous development log prefix matched their baseline hashes. The new files and this append are unstaged at 4a9aa12a1707a673d2c7a31c0748f459542ddfa1. Awaiting final audit approval.
+
+
+### K1-G3 audit corrections
+
+The six read-only findings were corrected within the two G3 modules and their tests.
+
+| Finding | Correction and regression |
+| --- | --- |
+| P1 clause boundaries | A potential newline or coordination boundary is accepted only when every resulting piece is a complete supported request. Keep an already valid whole clause intact. Negated coordination, a wrapped runtime qualifier, a quoted question, and a malformed closing delimiter now abstain. Independent valid asks and wrapped identifiers have positive controls. |
+| P1 scoring integrity | Replay each supplied result using its declared recognizer and separate public pinned inputs. Match only after the subject, scope, obligation UUID/wording, order, and diagnostics agree with replay. Identical duplicate records still cost precision and get one matching opportunity. Validate prediction and gold source locations against the case's pinned files. Tests reject a forged subject, a forged same-revision span, and foreign anchors; a genuine anchored replay scores correctly. |
+| P1 frozen evaluation | Require an independently supplied SHA-256 of the complete manifest. The canonical payload includes dataset/protocol/label versions, ordered case IDs, groups, strata, queries, revisions and labels including gold and anchor alternatives. Require 20 cases in each of four primary intent strata, one mixed-intent stratum and one negative-control stratum. Check labels against strata and replay both recognizers over the exact registered blind population. Synthetic manifest tests reject missing predictions/cases, substitutions, relabeling, revision/stratum changes, short populations, and inconsistent strata. The expected digest is a trusted reviewer input, supplied independently of the run. |
+| P2 references | Use one reference history for equivalent forms. An unsupported clause breaks the antecedent chain. Valid uninterrupted legacy sequences keep their open v1-style entries for ambiguity. Both `Did it run?` and `Check whether it ran.` now abstain after the unsupported interruption and both resolve when the prior context has one safe antecedent. |
+| P2 Unicode keys | Validate the exact raw anchor subject before NFKC. Normalize only dotted identifier components and retain the original separators and optional ASCII call parentheses. Fullwidth dot and parenthesis spellings cannot manufacture a lookup match. Valid anchors and conflicting valid Unicode aliases remain covered. |
+| P2 development diversity | Add eight individually authored development controls across four synthetic repositories. They test negation, lexical ambiguity, quoting, wrapped qualifiers, malformed syntax, and mixed intents beyond the original template expansion. The candidate matched all eight required obligations and triggered zero negative controls in that authored set. |
+
+The frozen manifest tests use synthetic fixtures only. No actual blind data or existing K7.3 held-out questions entered recognition development or scoring. Production K1 and K3 routing were preserved. The prior G3 implementation remains opt-in and the accuracy gate still requires independent blind evidence before adoption.
+
+
+### Audit-closure verification
+
+Existing offline Python 3.11.9 passed **78 focused tests** and **1,764 full regression tests** in 79.98 s. The full suite preserves the 1,733-test baseline and adds 31 correction cases. Both test commands and coverage extraction exited 0. There were zero failures, skips, xfails, or deselections.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| Candidate recognizer | 239/239 (100%) | 83/84 (98.81%) |
+| Offline recognition evaluator | 291/299 (97.32%) | 101/110 (91.82%) |
+| All EERE modules | 2,545/2,550 (99.80%) | 952/962 (98.96%) |
+| All evaluation modules | 1,548/1,564 (98.98%) | 481/498 (96.59%) |
+
+Ruff lint, formatting for 66 files, and tracked and untracked whitespace checks passed. The repository-local cache stayed absent, the six pre-existing worker directories retained their metadata, and no closure coverage artifacts remained. The production K1, K2 review and K3 diagnosis hashes match preflight, as do all five pending K7 source/test hashes and the earlier log prefix. Only the authorized four G3 files and this append changed. HEAD remains 4a9aa12a1707a673d2c7a31c0748f459542ddfa1 with an empty index. Awaiting re-audit approval.
+
+
+### K1-G3 remaining P1 corrections
+
+- **Clause boundary safety.** The candidate now keeps a trailing qualifier or parenthetical annotation attached across top-level punctuation before attempting a complete parse. It also keeps the rest of a negated question list within the scope of its directive. This is conservative for trailing prose. Explicit independent requests retain their own clauses. Regressions cover scope fragments after three separator types, brackets and parentheses, and multiple negated-list phrasings, with independent questions and a supported last-job scope as positive controls.
+- **Reviewer registration authority.** The gate API no longer accepts an expected digest, registry, or registration override from the evaluation request. It resolves the dataset ID against the immutable registrations provisioned with the trusted evaluator artifact, then compares the complete manifest fingerprint with the registered digest before scoring. An unknown dataset fails closed. Synthetic tests install a registration within the trusted deployment boundary and verify that relabeling, case substitution with regenerated predictions, and a new dataset ID are rejected even when the caller recomputes a digest. The old digest argument is rejected at the API, and ordinary item assignment cannot modify the registry.
+- **Trust model.** Reviewer authorization must occur out of band: independently review the exact manifest and provision the approved dataset ID and digest in a reviewer-controlled evaluator build. Evaluation request callers control manifest and prediction payloads only. They must not control the deployed code, test fixtures, or registry provisioning. An embedding that executes untrusted Python inside the evaluator process does not provide this boundary. The current production registration map is empty. Test monkeypatches simulate an authorized deployment and grant no approval for real blind data.
+
+The four earlier findings remain covered by their existing regressions. Production K1, K3 replay, and K7 fixture populations remain on their existing paths. All registration and recognition tests in this correction use synthetic fixtures.
+
+
+### Remaining-P1 verification
+
+The existing offline Python 3.11.9 environment passed **98 focused tests** and **1,784 full tests** in 82.78 s. The full run retained the 1,764-test baseline and added 20 cases. Both test commands and coverage extraction exited 0, with zero failures, skips, xfails or deselections. A separate in-memory probe replayed the three reported hard-boundary bypasses and two positive controls successfully.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| Candidate recognizer | 259/260 (99.62%) | 95/98 (96.94%) |
+| Offline recognition evaluator | 296/304 (97.37%) | 103/112 (91.96%) |
+| All EERE modules | 2,565/2,571 (99.77%) | 964/976 (98.77%) |
+| All evaluation modules | 1,553/1,569 (98.98%) | 483/500 (96.60%) |
+
+Ruff lint, formatting for 66 files, and tracked and untracked whitespace checks passed. The repository-local Windows cache stayed absent, all six existing worker directories retained their metadata, and no P1 coverage artifacts remained. The production K1/K2/K3 and pending K7 code/test hashes match the start of the turn. The earlier log content is byte-for-byte preserved. Only the four authorized G3 files and this append changed. HEAD is 4a9aa12a1707a673d2c7a31c0748f459542ddfa1 with an empty index. Awaiting re-audit approval.
+
+### K1-G3 context recognition and concrete manifest validation
+
+- **Clause boundary root cause and correction.** Punctuation was treated as evidence that a request could stand alone. Ek question mark se scope khatam hona prove nahi hota. For example, two questions followed by a shared environment clarification form one governed block. The scanner preserves quote and bracket levels and only splits soft joins when each resulting request is complete. The context pass holds complete requests until it determines whether adjacent text is independent. When a qualifier or directive has uncertain scope, it withholds the pending group and records a boundary abstention. It resumes after a clearly local bracketed adjunct with an explicit semicolon, or handles a separate complete request as a context break. A top-level negative directive with a colon protects the questions in that block. Earlier independent requests are retained. Ye approach false positives kam karti hai, lekin kuch valid paraphrases bhi abstain kar sakti hain. Production K1 and K3 replay code remain unchanged.
+- **Manifest root cause and correction.** Subclass caller data could report a trusted fingerprint through an overridden property. Gate ab exact concrete record aur field types check karta hai. It reconstructs frozen records, including fresh validated queries, revisions and locations. It computes the canonical digest directly from that snapshot, compares it with the reviewer's registered pin, and passes the same snapshot's cases and labels to both scoring arms. For example, a substituted label with a recomputed digest still disagrees with the previously registered pin. Copying and hashing use space and time proportional to manifest size, plus the existing canonical serialization and scoring work. Both clause passes keep work over the input and recognized fragments separate from evidence replay and scoring.
+- **Trust boundary.** Registrations belong to the reviewer-controlled evaluator deployment. The production registry is empty and fails closed. Synthetic registrations exercised the gate without authorizing any real dataset. This boundary assumes control over deployment and excludes arbitrary Python execution or code modification in that process.
+- **Verification.** Python 3.11.9 offline passed 203 focused tests and 1,807 repository tests (1,784 retained plus 23 new) in 76.73 seconds for the full run. Zero failed, skipped, xfailed or deselected. Both test commands and coverage extraction exited 0. A separate in-memory probe passed eight clause controls and six manifest controls, including unsupported directives, shared qualifiers, independent requests, a spoofed fingerprint property, a nested revision subclass, altered labels and an unregistered dataset ID. Ruff lint, formatting for 66 files and whitespace checks passed.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| Candidate recognizer | 293/295 (99.32%) | 107/110 (97.27%) |
+| Offline recognition evaluator | 328/336 (97.62%) | 109/118 (92.37%) |
+| All EERE modules | 2,599/2,606 (99.73%) | 976/988 (98.79%) |
+| All evaluation modules | 1,585/1,601 (99.00%) | 489/506 (96.64%) |
+
+Remaining uncovered recognizer paths include a malformed annotation fallback, equivalent normalized keys sharing the same span and an empty-fragment defensive guard downstream of the context pass. Evaluator gaps include individual invalid gold and replay inputs, unsupported version and split guards, a matching traversal revisit, and guards for an incorrectly provisioned protocol or wrong arm versions. The spoofing and snapshot paths are exercised directly. The protected production and K7 hashes matched, the index remained empty, and the repository had no new cache artifacts or leaked worker directories. Six pre-existing worker directories were preserved. Awaiting re-audit approval.
+
+### K1-G3 scoped restart and full evaluator input validation
+
+- **Context root cause.** A loosely matched parenthetical adjunct followed by a semicolon released later questions even when its scope was shared. Ab punctuation alone se restart nahi hota. The candidate keeps the context pending and allows the narrow restart only after one runtime request, a bracketed local modifier with one named scope, an explicit semicolon, and a distinct complete static definition request. Scope references and attached qualifiers cannot establish a local boundary. The next runtime request may inherit the same environment or timing restriction, so that group abstains. Standalone unsupported speech acts also require a complete bounded object or quotation. Existing v1 routing and known positive replay cases are unchanged. The rule intentionally trades recall for safer abstention on unsupported scopes.
+- **Evaluator root cause.** Normal dataclass equality delegated to a prediction subtype, and scoring then read the original caller-owned record. Similar dispatch surfaces existed in nested records and public input collections. Single-case comparison, development aggregation, and registered evaluation now validate concrete cases, labels, predictions, abstentions, revisions, files, locations, identifiers, and container types before invoking the recognizer. Shared objects are rebuilt using their own validators. Replay then compares ordered canonical primitive fields and scores only the records emitted by the replay. Duplicate emissions use the replayed record at the original position. They increase the emitted denominator and yield at most one matching credit. Gold labels stay outside recognizer inputs.
+- **Related public entry points.** The general batch scorer reports development results. Registered blind scoring routes through the reviewer-controlled gate, which verifies its immutable manifest pin and scores both arms using the same detached public inputs. A direct caller does not get to select the registered scoring path by choosing the blind split enum. The production registry remains empty. Synthetic tests model a reviewer-controlled deployment. Manifest pins and replay cannot protect a process whose code or deployment is controlled by the caller. Pinned source metadata is validated for consistency. Git snapshot authenticity remains the trusted input producer's responsibility.
+- **Compatibility check.** The first focused run exposed a supported anchor call site that supplies a built-in tuple iterator. The constructor now consumes that concrete iterator once into a validated tuple. Arbitrary iterators, mapping subclasses, and mapping proxies over caller-supplied maps are outside the evaluator input contract. No production caller, shared schema, or K1/K3 file changed.
+- **Cost.** The added validation, detachment, and canonical duplicate replay comparison are linear in the submitted records, anchors, and input file metadata per call, plus the existing recognizer replay and one-to-one matching costs. The scoring passes do not call a prediction fingerprint or caller equality operator.
+- **Verification.** Windows Python 3.11.9 passed 235 focused and 1,839 full offline tests in 75.39 seconds for the full run. The 1,807-test baseline is retained with 32 added regressions. Zero failures, skips, xfails, or deselections. Eight fresh clause probes and ten fresh evaluator probes passed using synthetic in-memory data. Ruff lint, formatting for 66 files, coverage extraction, and Git whitespace checks passed.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| Candidate recognizer | 312/314 | 115/118 |
+| Recognition evaluator | 399/409 | 115/126 |
+| All EERE | 2,618/2,625 | 984/996 |
+| All evaluation | 1,656/1,674 | 495/514 |
+
+Remaining coverage gaps include defensive empty-fragment handling, equivalent normalized anchors, invalid gold and replay metadata, the duplicate row and mismatched arm guards, and a matching revisit branch. The recognized shared-scope escape, dispatch bypass, unauthorized blind scoring path, and retained duplicate penalty are exercised directly. Only the authorized four G3 files and this append changed. The protected K1/K3 files and pending K7 hashes matched, the index remained empty, prior log bytes were preserved, and no new cache, coverage, or worker artifacts remained. Awaiting re-audit approval.
+
+### K1-G3 forward directive scope and canonical evaluator semantics
+
+- **Directive scope.** The prior negative-prefix check released earlier requests whenever a colon appeared. Ab pehle poora header aur uska scope check hota hai. A bounded negative command must have a complete forward complement. The recognizer holds earlier requests through the full context, including otherwise independent speech acts, and releases them only when the complement consists of complete requests with no backward clarification or overlapping intent and subject. The overlap check includes Unicode-equivalent spellings and open same-intent references. Backward directives, reused requests, malformed clauses, and unknown qualifiers result in abstention. Positive controls preserve unrelated earlier requests and the recognized v1 and K3 replay behavior. An initial regression assertion was tightened to expect the existing malformed-clause diagnostic for an unclosed parenthesis.
+- **Canonical enum membership.** Concrete type checks already blocked subclasses, but a new string-backed object of the exact enum type could serialize with the registered digest while failing an identity check in scoring. Evaluator inputs now require actual declared enum members by identity. This covers the case split and stratum, public scoring split, gold and predicted obligation kinds, anchor kinds, and abstention reasons. Manifest sealing validates a detached snapshot, and the gate still recomputes the digest without dispatching a caller property. The synthetic controls exercised valid registered scoring and confirmed that a counterfeit member cannot reuse the same pin. Replay, canonical comparison, and duplicate emission penalties remain intact.
+- **Adjacent serialization check.** The fresh audit found that ASCII-escaped JSON gives a supplementary Unicode scalar and the corresponding raw surrogate pair the same serialized spelling. They can compare differently as case IDs. The evaluator now validates Unicode scalar strings on ingress and sealing, keeping existing canonical bytes for valid strings. A registered synthetic positive case with a supplementary identifier passed, and a raw surrogate alias with the same low-level digest was rejected before scoring. No real reviewer dataset or registration was used.
+- **Boundaries and cost.** The recognizer intentionally abstains where directive, qualifier, or reference scope stays open. Context buffering, the bounded complement scan, and recording preceding subject keys add linear work and storage in query and request size. Unicode validation adds linear work in string bytes. Declared enum membership checks have a fixed bound for each protocol enum. The trusted deployment still owns the evaluator code, registration, and authentic pinned input maps.
+- **Acceptance results.** Windows Python 3.11.9 passed 261 focused and 1,865 full offline tests. The full run took 75.35 seconds and retained the 1,839-test baseline with 26 new cases. There were zero failures, skips, xfails, or deselections. Fresh in-memory verification passed 13 clause, 12 evaluator, and four additional Unicode controls. The previously closed identity, anchor, replay, population, matching, and label-isolation regressions remain green. Ruff lint, formatting for 66 files, coverage extraction, and Git whitespace checks passed.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| Candidate recognizer | 342/345 | 134/138 |
+| Recognition evaluator | 410/420 | 119/130 |
+| All EERE | 2,648/2,656 | 1,003/1,016 |
+| All evaluation | 1,667/1,685 | 499/518 |
+
+Same-task acceptance verdict is APPROVED for G3 implementation and synthetic validation. Only the authorized four G3 files and this append changed. Existing log bytes, protected K1/K3 files, pending K7 hashes, HEAD, and the empty index were preserved. No new repository cache, coverage, or worker artifacts remained. No default change or G4 implementation was started.
