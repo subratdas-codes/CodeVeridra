@@ -1911,3 +1911,245 @@ The initial Ruff check caught a type error reported as `ValueError` and two ambi
 | Ruff lint, formatting, whitespace, and protected-path checks | Passed | 0 |
 
 The runs overlap. The 28 new reporting cases cover synthetic billing replay, exact signed deltas, metadata/binding mismatches, unequal measured populations, incomplete and empty reviews, missing cases, before/after report serialization, forged counts/rates/deltas/provenance, and duplicate JSON keys. The original 104 evaluation tests and shared contracts passed. Final Git scope contains the evaluation module, its tests, and this log only. The index is empty and there are no shared-schema, EERE production, or dependency changes. The checkout had no Windows parser cache before or after verification, and all six pre-existing worker directories matched their initial metadata. No new worker directories remained.
+
+## K7.1 — Benchmark dataset and experimental protocol foundation
+
+Started from the approved K6 commit `4a9aa12a1707a673d2c7a31c0748f459542ddfa1` with a clean working tree and empty index. K7 stays in four phases: dataset and protocol, offline runner, integrated pilot, and controlled experiments with final audit. K7.1 supplies metadata, validation, fixtures, and a K6 bridge.
+
+### Hinglish code walkthrough
+
+| Code location | Kaam |
+| --- | --- |
+| `benchmark.py:30` | Canonical JSON mein sorted object keys aur explicit domain tag use hote hain. SHA-256 digest stable hai. Manifest ka declared case order meaningful hai, but reviewer label submissions same order mein aana zaroori nahi hai. |
+| `benchmark.py:41` | Split aur question category enums allowed values fix karte hain. `BenchmarkCase` public case metadata aur pinned `UserQuery` carry karta hai. System prompt mein sirf query jati hai. Case ID, category, aur group bookkeeping ke liye hain. |
+| `benchmark.py:72` | Public manifest benchmark/version, synthetic designation, protocol and label versions, aur cases rakhta hai. `BenchmarkLabels` alag reviewer record hai. Isme answer rubric, required obligations, accepted evidence alternatives, aur relevance judgments hote hain. |
+| `benchmark.py:121` | Source-location check pinned revision, correct file ID, aur inclusive line bounds validate karta hai. Ek evidence group mein spans jointly required hain. Multiple groups alternative evidence routes describe karte hain. |
+| `benchmark.py:132` | Reviewer labels case fingerprint se bind hote hain. Obligation IDs unique hone chahiye aur query ID match karni chahiye. Runtime expectation mein explicit uncertainty required hai. Static spans ya definitive runtime claims runtime proof ki tarah accept nahi hote. Declared relevance pool mein reviewed negative aur unjudged span distinct rehte hain. |
+| `benchmark.py:196` | Batch validator file metadata revalidate karta hai, each question ka registered snapshot check karta hai, duplicate questions reject karta hai, aur group ko ek hi split mein lock karta hai. Reviewer labels canonical case order mein aate hain, then manifest and labels jointly form dataset fingerprint. |
+| `benchmark.py:258` | K6 bridge independent obligations ko answer-specific `ReviewManifest` mein project karta hai. Answer fingerprint fresh hai aur reviewer reference dataset fingerprint carry karta hai. Model ko ground truth return karne ka koi prompt path nahi hai. |
+| `benchmark.py:290` | Five arm IDs, pinned component versions, decoding profile, seed, retrieval depth, context cap, and call/recovery ceilings are recorded by `ExperimentConfig`. Non-graph arms ke graph hops zero hain, aur recovery budget sirf EERE arm ke liye hai. |
+| `benchmark.py:335` | Run states separate hain. `UNAVAILABLE` aur `NOT_RUN` reason require karte hain, answer ya measured cost accept nahi karte. Failed run partial costs retain kar sakta hai. Success mein answer ID aur cost required hain. |
+| `benchmark.py:375` | Run validation config/dataset fingerprints, split membership aur budgets check karti hai. Synthetic manifest ko executed benchmark declare nahi kar sakte. Cost records caller-supplied metadata hain. Yeh module calls execute nahi karta. |
+| `benchmark.py:412` | Pilot nine deterministic questions across eight categories banata hai. Billing smoke-only hai. Utility name aur paraphrase ek development group hain. Held-out examples cover cross-file call, else polarity, ambiguous name, dynamic callable, runtime uncertainty, and historical Unicode. In-memory revisions and labels are synthetic. |
+
+Example: billing mein `send()` line 4 par hai, aur guards lines 2–3 par. Independent labels require both guards and a separate runtime obligation. The synthetic K6 handoff replays draft CSR `0/1` and ORR `0/2` and revised CSR `1/1` and ORR `1/2`. These are fixture assertions. Dispatch relevance contains one explicitly irrelevant backup span and one unjudged span. An omitted judgment never becomes a negative label.
+
+Let F be source metadata records, C cases, O obligations, and S evidence/relevance span and judgment entries. Validation takes expected O(F + C + O + S) collection work, plus canonical serialization, sorting of object keys, and hashing. In-memory bookkeeping is O(F + C + O + S) plus serialization buffers. The K6 manifest bridge and run-membership check currently scan at most C cases. Validating benchmark source spans checks pinned metadata and bounds. Authentication of corpus bytes and reviewer judgments remains the caller's responsibility. Complete relevance means complete for the declared pool only. Split checks detect declared group leakage and exact duplicate questions in a revision. Human review still has to group near-duplicates and related repositories correctly.
+
+### Integration and interview checks
+
+- **Question split random kyun nahi?** Related paraphrases aur versions tuning aur held-out sets mein chale ja sakte hain. Same task family ko ek split mein keep karo. Billing smoke result ko held-out quality number mein mix mat karo.
+- **Unjudged chunk negative hai?** Nahi. Explicit irrelevant label and missing judgment have different meanings. Recall claims require a suitably complete relevance inventory.
+- **Can a synthetic run record prove an arm executed?** Nahi. It checks the record's shape and budget. Execution lineage and real measurement still require later runner integration.
+- **Why repeat the independent obligations in K6?** K1 omission evaluation denominator ko shrink nahi kar sakti. K6 receives answer-version-bound labels against the registered inventory.
+
+Live `develop` and knowledge-graph tips inspected during planning were `2729411c44089101c25caad59f681b2d9d4f779a`, with S1–S3 present and no production graph producer/exporter visible. Dinesh's live `5faab2861f5e1dfeac54db14cd22ffc4ac165549` has separate vector, hybrid, graph-consumer and generation/revision interfaces, plus fake/mock providers. Its retrieval branch is outside the EERE ancestry. Real comparisons still need approved shared encoder/model adapters, pinned graph production and guard export, and verified retrieval/revision callbacks into EERE. Runtime satisfaction still needs an approved evidence handoff. The pilot makes no real-provider or real-benchmark claims.
+
+### Offline verification
+
+The first focused run passed 53 cases. A final boundary check made every case reference a registered snapshot even when it has no citable answer, and the K6 manifest now retains the dataset fingerprint. Ruff caught the new test's missing `CommitRef` import, which was restored before the consolidated run.
+
+| Check with existing Windows Python 3.11.9 | Result | Exit |
+| --- | ---: | ---: |
+| K7.1 benchmark focused | 54 passed | 0 |
+| Original K6 regression | 132 passed | 0 |
+| All evaluation | 186 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full offline suite with coverage | 1,598 passed | 0 |
+| Benchmark statements / branches | 287/287 and 88/88 | 0 |
+| All evaluation statements / branches | 745/745 and 232/232 | 0 |
+| EERE statements / branches | 2,306/2,311 and 869/878 | 0 |
+| Ruff lint, formatting, whitespace, and Git scope | Passed | 0 |
+
+The runs overlap. The full suite retained the 1,544-test baseline and added 54 benchmark cases. The repository cache remained absent and all six pre-existing worker directories matched their original metadata. The three approved paths are the only changes, and the index is empty. No real benchmark execution was performed.
+
+
+## K7.2 — Offline experiment runner
+
+K7.2 exercises the experiment protocol with local Python fixtures. The five configurations are B1 vector, B2 lexical/vector fusion, B3 graph expansion, B4 graph expansion with guard context, and B5 the same guarded draft with bounded EERE. In a billing analogy, B1 finds the invoice by similarity, B2 adds an exact invoice-number search, B3 follows the invoice to its payment record, and B4 also collects the approval rules. B5 starts with the exact B4 packet, reads the missing approval lines when justified, and leaves the question about the last job open. This tests the harness and evidence rules. All quality numbers below are synthetic expectations.
+
+### Code walkthrough in Hinglish
+
+1. **Input records.** `FixtureCorpus` ke file IDs aur source text ek pinned revision par match karte hain. `InitialFixture` aur `RecoveryFixture` ke versions experiment component pins se compare hote hain. Ek unavailable adapter ya unavailable snapshot ke liye execution skip hota hai aur result clearly unavailable mark hota hai.
+2. **Run order.** `run_offline_experiment` har requested arm ko index karta hai, duplicate/checkpoint mismatches reject karta hai, aur manifest case order ke andar B1 se B5 tak chalta hai. Same replay mein same IDs milte hain. Run ID labels-bound config aur runner limits record karta hai. Fixture ko diya gaya draft ID public query, public arm config, exact ordered context aur output allowance se banta hai. Independent labels badalne par fixture input nahi badalta.
+3. **Retrieval and generation.** `_make_draft` pehle allowlisted `RetrievalRequest` banata hai. B1 mein fusion off, B2 mein on, B3 mein graph hops, aur B4 mein guards enabled hain. Fixture locations return karta hai. `_span` pinned file maps se inclusive lines read karta hai aur shared evidence ID banata hai. Generation ko query, valid spans, output limit, decoding profile, seed aur answer ID milte hain. Returned answer ki query/version aur har citation validate hoti hai.
+4. **Budget gate.** `_Meter.call` callback chalane se pehle remaining count aur reserved model units check karta hai. Invocation eligible ho tab counter increment hota hai. `try` controlled callback chalata hai. `finally` receipt likhta hai, exception ho tab bhi. Failed invocation ka cost count hota hai. Unknown clock ya token data ko `None` hi rakhte hain. Usage budget ke liye fixture whitespace units ka exact input aur output cap reserve hota hai. Actual returned usage ko validate karte hain.
+5. **Shared prefix.** B4/B5 initial parameters compare hote hain. B4 ek draft banata hai. B5 detached copy leta hai, original B4 ko preserve karta hai, aur usi initial context ka logical cost carry karta hai. B5 ka physical aur incremental ledger sirf recovery invocations rakhta hai. Run-level physical total nikalna ho to each arm ka physical ledger ek baar sum karo. Logical B4 plus logical B5 add karne se same prefix double-count hoga.
+6. **Recovery.** `_recover` fixture ke typed slots se K2 review aur K3 diagnosis banata hai. K5 ko remaining retrieval count, per-obligation attempt cap, total attempt cap aur proposal cap milte hain. READ_SOURCE, FOLLOW_GRAPH aur SEARCH_CHUNKS callbacks same gate cross karte hain. Search plan ka hit cap uske target identity ka part hai, isliye woh plan unchanged pass hota hai. Attempt counts K5 aur fixture ledger mein reconcile hote hain. K5 ki accepted answer lineage aur citations revalidate hoti hain. Static text se runtime run ID ya successful execution derive nahi hota.
+7. **Outcomes and review.** `_finish` successful, failed, incomplete, skipped aur unavailable outcomes ko K7.1 RunRecord mein map karta hai. Agreement and latency checks se pehle measurement publish nahi hoti. `review_manifest_for_trial` baad mein independent label boundary open karta hai. `build_offline_evaluation` expected case inventory, exact answer aur pinned source se K6 report build karta hai. Labels absent hon to completed answer unreviewed reh sakta hai. Answer absent ho to missing case audit milta hai aur shortened-population rate publish nahi hota.
+
+Simple budget example:
+
+```python
+if used >= limit:
+    raise BudgetBlocked()
+used += 1
+try:
+    reply = adapter(request)
+finally:
+    record_invocation()
+```
+
+Line 1 cap check karti hai. Line 2 rejection ko executed call banne se rokti hai. Line 3 eligible invocation charge karti hai. Line 5 adapter execute karti hai. Line 7 success ya failure, dono mein invocation record karti hai.
+
+### Errors, complexity and limitations
+
+- Initial focused run mein 9 failures aaye. `model_dump()` strict reviewed slots ke concrete proposition dataclasses ko dictionaries mein flatten kar raha tha. Existing K2 JSON handoff reuse karne se `GuardProposition` type round-trip hua. Malformed output ko reject karne ka assertion retained raha.
+- Wrong-scope graph reply initially K4 ke andar reject hua, jab K5 ne callback return ko executed no-progress samjha. Adapter wrapper ab response scope aur pinned relationship validate karta hai, taaki bad reply failed invocation ke roop mein record ho aur B4 safe rahe.
+- With C selected cases, A configured arms (at most five), F snapshot metadata records, P accepted initial returned spans, T fixture text inspected, and H controlled recovery calls, runner bookkeeping takes O(F + CA + P + T + H) before downstream K5/K6 work, hashing/serialization, and callback cost. Shared RunRecord membership currently scans the full manifest per outcome. Independent K6 review manifest construction also scans the benchmark per completed case. Source span reads may scan the complete containing file each time, and K5 may re-run review validation per proposal. Retained space is O(F + CA + context and answer bytes + H). Logical telemetry references prefix receipts and final artifacts may duplicate serialized context.
+- Fixture adapters are trusted local Python callbacks. Allowlisted arguments prevent ordinary data leakage through the runner boundary. They are not OS isolation against arbitrary callback code. Latency and whitespace-unit counts describe mock calls only. The K7.1 RunRecord requires measured latency for success, so an answer with missing timing remains in the artifact but the trial is incomplete. Controls bound invocation counts and fixture token reservations, not callback wall time or memory. Snapshot maps validate provenance and span consistency; they do not authenticate arbitrary input text against Git on every runner call.
+- K6 independent review is supplied separately. EERE judgments, extra citations and retrieval rankings do not manufacture passing scores. If an arm did not produce an eligible answer, the handoff exposes the missing cases instead of inventing answer IDs just to build an aggregate. K5 never performs runtime lookup here without an independently pinned run and approved producer. Real graph/guard export, retrieval, generation and runtime benchmarks remain pending upstream integration. No live providers, model downloads or analyzed code execution were used.
+
+### Interview questions
+
+- **B4/B5 fairness kaise preserve hui?** Ek validated initial draft use hua. B5 recovery hi intended change hai, aur incremental cost separately report hota hai.
+- **Why does a failed callback consume budget?** Invocation already occurred. Validation rejection before the callback uses no budget.
+- **Unknown usage ko zero kyun nahi?** Zero ek observed number hai. Unknown means the measurement was not made or could not be validated.
+- **Fixture labels change, to adapter behavior change hona chahiye?** Nahi. Independent labels audit identity ko change karte hain. Public query/context se bana request same rehta hai.
+- **Can a successful trial still have an unresolved obligation?** Haan. Successful execution means an answer artifact was produced. Independent review can mark a runtime obligation missing.
+
+
+### Offline verification
+
+Runs used the existing Windows Python 3.11.9 with uv offline, no sync, no env-file loading, and Python downloads disabled. The populations below overlap.
+
+| Check | Result | Exit |
+| --- | ---: | ---: |
+| K7.2 focused | 39 passed | 0 |
+| All evaluation, including the original 186 | 225 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+
+The focused replay verifies synthetic billing CSR from 0/1 to 1/1 and ORR from 0/2 to 1/2 with independently bound labels. This confirms plumbing; one runtime obligation remains missing. The replay also checks that changing only the registered reviewer metadata changes the run identity without changing adapter inputs, and that changed generation context yields a new answer identity.
+
+
+The full offline coverage run passed **1,637 tests** in 123.06 seconds with pytest and coverage extraction both exiting 0. Failed, skipped, xfailed and deselected counts were all zero. This retains the 1,598-test baseline and adds 39 K7.2 cases.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| evaluation/experiments.py | 431/447 (96.42%) | 101/114 (88.60%) |
+| evaluation/benchmark.py | 287/287 (100%) | 88/88 (100%) |
+| evaluation/metrics.py | 458/458 (100%) | 144/144 (100%) |
+| All evaluation | 1,176/1,192 (98.66%) | 333/346 (96.24%) |
+| EERE | 2,306/2,311 (99.78%) | 869/878 (98.97%) |
+
+The runner report lists missing lines 252–253, 385, 457, 520, 566, 585, 700, 712, 797–798, 897, 900, 915, 946 and 951. These include a raised clock error, malformed corpus/draft/search envelopes, unexpected K5 attempt mismatch, empty split and wrong-mode preflight, and forged or mismatched imports into the K6 handoff. The normal paths for missing timing, wrong revision citations, failed callbacks, duplicate configuration, stale labels and incomplete populations are exercised. Complete reviews for surviving cases in a partially failed arm do not produce a headline report.
+
+Ruff lint, formatting of 61 files, and tracked and untracked whitespace checks passed. The repository-local Windows cache remained absent and all six pre-existing worker directories retained their metadata. K7.1 benchmark and test file hashes matched the start of the turn. The index remained empty. The only K7.2 changes are the runner, its tests and this log. All results are offline synthetic and regression verification. No benchmark performance measurement was made.
+
+
+### K7.2 final targeted audit
+
+The provisional baseline was 1,637 tests with 431/447 runner statements and 101/114 runner branches. Six new public-handoff regressions initially reproduced acceptance of a forged elapsed cost, reversed invocation order, a replaced B4 claim, a different B5 starting answer, a replaced B5 claim, and removed original B5 citations. The earlier handoff checked the run ID and final source spans, then let K6 score the artifact. It did not reconcile the nested execution ledger or compare the artifact to the starting draft.
+
+- `_validate_trial_ledger` ab declared outcome, measured cost, callback order and budget ceilings ko receipts se compare karta hai. Accepted model receipt hi token usage carry kar sakti hai. The input reservation and output size are checked against the original draft. Invalid nested telemetry is revalidated at import.
+- `_validate_final_lineage` B4/B5 ka exact initial artifact aur logical/physical prefix reconcile karta hai. A B5 answer can retain the graph-only version or append citations with a new answer ID. Claim text and the original citation order are preserved. Added context must match the added citations. Initial and final snapshots are detached so a mutable citation list cannot accidentally change the saved draft.
+- Recovery accounting ab K5 ke executed action sequence ko physical ledger se compare karta hai. A search response whose outer envelope passes but whose records fail K4 validation is a charged failed receipt. A malformed reviewed slot leaves B4 intact and spends no recovery callback.
+- Label-isolation replay changes independent reviewer metadata and gold claim text while keeping public settings fixed. Across B1–B5 the exact retrieval and seeded generation requests, draft IDs, READ_SOURCE and SEARCH_CHUNKS inputs, dispositions, and receipt traces match. A separate FOLLOW_GRAPH replay compares the same properties on the graph path. Audited run IDs change because they deliberately bind the gold dataset fingerprint. Those IDs are kept out of the callback inputs.
+- Allowlisting applies at the runner boundary. Fixtures remain trusted local code. These checks establish handoff consistency and detect the tested partial forgeries. They do not cryptographically attest to a self-consistent rewrite of all artifacts and receipts or execute the fixture again during review.
+
+The read-root revision guard cannot fire through an intact K4 path because K4 supplies the pinned plan revision after validating the context. Under present routing B5 cannot make a model call and initial generation requests only one call under a positive cap. A K5 attempt/order disagreement is kept as a fail-closed integration invariant. It would require K5 and the callback ledger to disagree, so the audit exercises the real accounting on successful and failed read, follow, and search paths rather than fabricating a broken K5 return just to cover the exception.
+
+
+| Final audit check | Result | Exit |
+| --- | ---: | ---: |
+| K7.2 focused | 66 passed | 0 |
+| EERE regression | 701 passed | 0 |
+| Shared integration | 19 passed | 0 |
+| Full offline suite with coverage | 1,664 passed in 132.62 s | 0 |
+| Ruff lint, 61-file format check, Git and untracked whitespace | Passed | 0 |
+
+The runs overlap. The full suite preserved all 1,637 previous tests and added 27 audit cases. Failed, skipped, xfailed and deselected counts were all zero. Separate coverage extraction exited 0.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| evaluation/experiments.py | 512/520 (98.46%) | 147/156 (94.23%) |
+| All evaluation | 1,257/1,265 (99.37%) | 379/388 (97.68%) |
+| EERE | 2,306/2,311 (99.78%) | 869/878 (98.97%) |
+
+Runner missing statements are 545, 613, 956, 965, 969, 984, 1059 and 1069. Missing arcs are 544→545, 610→613, 955→956, 964→965, 966→969, 977→984, 1058→1059, 1068→1069 and 1160→1165. The first two are defensive checks on validated K4/K5 integration. The remaining imported-record rejects cover invalid recovery phases or incremental receipts, absent successful artifacts, unaccepted receipts marked successful, model telemetry inconsistent with the draft, duplicate configurations, and incompatible B4/B5 configurations at review time. The remaining normal branch represents fully reviewed surviving cases in a partially failed arm. The arm still withholds the aggregate. These are known coverage gaps.
+
+The repository-local cache was absent before and after testing. All six existing worker directories matched their original metadata. No audit coverage temporary files remained. Both K7.1 files retained their recorded hashes. The index stayed empty at 4a9aa12a1707a673d2c7a31c0748f459542ddfa1 on feature/eere-evaluation, one commit ahead of its cached upstream. The only audit changes are experiments.py, test_experiments.py and this log. The audit used no live providers.
+
+
+## K7.3 — Mock integration pilot
+
+The approved pilot joins the existing K7.1 dataset, K7.2 execution, EERE source and graph verification, and K6 independent evaluation. Its in-memory source snapshots, authored graph edges, scripted answers, and fixed clock are synthetic. The historical Unicode case in this pilot checks revision isolation and exact mixed CRLF/CR readback from those maps. The existing historical R6 regression separately uses a temporary Git repository and the production parser. This milestone used no live providers or production benchmark.
+
+### Code walkthrough in simple Hinglish
+
+1. **Source setup.** Pilot fixture K7.1 ke registered source records ko revision ke hisaab se group karta hai. Mock graph manually banaya gaya hai. Har location original snapshot ke file ID aur inclusive lines carry karti hai. Symbol ID K2 ke existing identity helper se banta hai. Dispatch ke `send()` ka target delivery.py hai; same naam ka backup.py definition bhi alag ID se preserve hota hai.
+2. **Adapter calls.** `_run()` public query IDs se scripted responses select karta hai. Retrieval pinned locations deta hai, generation received evidence IDs cite karta hai, aur runner budgets aur receipts manage karta hai. Test clock fixed hai, isliye replay equality meaningful hai. B1–B5 ki initial retrieval scripted hai; yahan retrieval ranking ya model quality measure nahi hoti.
+3. **Shared prefix and recovery.** Billing mein B4/B5 ek initial draft share karte hain. Sirf B5 ki physical ledger mein lines 2–4 ka read hai. B5 ka logical cost B4 prefix plus recovery hai. Revised draft ka answer ID change hota hai aur original citation order preserve hota hai. Exact budget boundary par callback execute nahi hota. Failed read aur wrong-scope search actual invocations hain, isliye dono ledger mein charge hote hain.
+4. **Verification against source.** `_review_artifact()` held-out trial ka exact answer, citations, graph aur pinned source K2 ko deta hai. Kuch registered questions K1 ke narrow grammar se bahar hain. Isliye held-out verifier checks explicit, query-bound `ObligationBatch` use karte hain. They do not feed reviewer labels into recovery or edit questions to make K1 recognize them. Cross-file follow uses K3 diagnosis and the K4 public callback: same answer and occurrence, new candidate edge, and a fresh source verification. Guard polarity, competing definitions, unresolved dynamic receiver, and missing runtime proof remain distinct.
+5. **Independent evaluation.** `_review()` returned answer ke exact review manifest par synthetic assessments bind karta hai. Review verdict table adapter scripts se separate hai. K6 complete population ko score karta hai, replayed report rebuild karta hai, aur mismatched populations/stale assessments reject karta hai. Missing required answer par arm aggregate withheld hota hai. Relabeling se audit run ID badalta hai. Adapter requests, seeds, answer identities aur traces same rehte hain.
+
+### Synthetic assertions and limits
+
+- Billing uses one smoke case. The scripted B4/B5 results assert CSR 0/1 and 1/1, and ORR 0/2 and 1/2. The runtime question stays missing. The held-out B4 report asserts CSR 4/6 and ORR 3/6 against hand-authored verdicts. These exact numbers are fixture expectations and carry no real-world performance inference.
+- Matched-arm executions separately cover the smoke, development, and held-out splits. The primary opt-in production dependencies remain the corrected S4 handoff with the consolidation trust boundary, S5 resolved/candidate occurrences and guards, bounded S6 traversal, S7 pinned integration, and approved real retrieval/generation producers. Runtime support needs an authenticated run-record contract.
+- For the current fixture setup, R revision groups and F file records take O(RF) grouping work; A arms and C selected cases produce O(AC) trials before EERE, source rereads, canonical hashing, and K6 review costs. Fixed fixture callbacks avoid network and model work. Storing C×A outcomes and their evidence/receipts makes replay assertions explicit.
+- The focused pilot passed on its first run. Ruff fixed one import-order issue. An additional cross-file follow regression then verified both accepted and wrong-scope provider responses through K4 using the exact runner artifact. No production correction was required.
+
+### Interview questions and answers
+
+- **Why do B4 and B5 share an initial draft?** Same starting answer se recovery ka effect isolate hota hai. Model ko repeat call karne se output and cost dono confound ho sakte hain.
+- **Why can a graph follow satisfy an obligation without a new citation?** A new pinned edge can resolve the original occurrence, and K2 can re-verify existing source citations against it. The graph response itself adds zero citation IDs.
+- **Why compare seed, request, answer ID, and receipts after relabeling?** Sirf final text compare karne se hidden label-dependent execution miss ho sakta hai. Full callback trace checks the inputs and observable behavior.
+- **What is the difference between measured zero and a missing result?** Zero is a score over an assessed population. Missing case ka answer ya assessment unavailable hai; aggregate withhold karna denominator ko preserve karta hai.
+- **Why leave runtime open after verifying a call and both guards?** Static source batata hai code kab call kar sakta hai. Actual last-job execution ke liye scoped runtime evidence chahiye.
+
+
+### Final offline verification
+
+Existing Windows Python 3.11.9 was used with uv offline, no sync, no environment-file loading, and downloads disabled. The overlapping suites below all exited 0.
+
+| Check | Result |
+| --- | ---: |
+| K7.3 focused | 20 passed |
+| All evaluation | 272 passed |
+| EERE regression | 701 passed |
+| Shared integration | 19 passed |
+| Full suite with statement and branch coverage | 1,684 passed in 77.36 s |
+| Ruff lint, formatting for 62 files, and tracked/untracked whitespace | Passed |
+
+The full run preserves all 1,664 baseline tests and adds 20 pilot cases. Failed, skipped, xfailed, and deselected counts were zero. Coverage extraction exited 0.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| evaluation/experiments.py | 512/520 (98.46%) | 148/156 (94.87%) |
+| All evaluation | 1,257/1,265 (99.37%) | 380/388 (97.94%) |
+| EERE | 2,306/2,311 (99.78%) | 869/878 (98.97%) |
+
+The partially failed arm with all surviving answers reviewed now exercises the previously uncovered aggregate-withholding branch. No production modules changed. The repository-local cache remained absent, all six existing worker directories retained their metadata, and no K7.3 coverage temporary files remained. All four prior K7.1/K7.2 source and test hashes match the preflight. The development log was appended and the pilot test was added. The index remains empty on feature/eere-evaluation at 4a9aa12a1707a673d2c7a31c0748f459542ddfa1. Awaiting final audit approval.
+
+
+### K7.3 final audit closure
+
+- The matched-population test now asserts that all six registered held-out B5 trials terminate with `NO_OBLIGATIONS`, zero logical recovery attempts, and empty incremental receipts. The held-out callback trace contains no recovery call.
+- The runner graph-follow test uses a separate, unscored synthetic interface probe on the existing pinned dispatch snapshot. It derives a supported question form from the pinned caller's symbol name. Registry cases, questions, labels, and K1 grammar are preserved. The accepted response satisfies the generated call obligation. The wrong-answer scope response fails even though the edge itself is otherwise valid. Both paths retain the B4 answer and its citations, charge exactly one B5 graph attempt, and add no generation call. The retrieval cap permits the initial retrieval plus one recovery callback.
+- Nested checks verify that the B4 final answer and B5 initial answer have separate claim and citation lists. B5's initial and final lists are also detached in every split. The billing revision additionally checks separation from B4 after recovered evidence is appended. Existing same-answer graph checks preserve answer identity when the graph alone changes.
+
+### Separate pre-production readiness requirement — K1 generalization
+
+The current automatic obligation generator recognized zero of six registered held-out questions in the K7.3 audit. A successful runner disposition establishes that an answer artifact was produced. The separate K2 and K4 checks use explicit, query-bound obligations to verify evidence interfaces. Before a production benchmark can claim automatic EERE recovery coverage, the team needs an approved and versioned K1 generalization change with independent validation.
+
+1. Freeze held-out questions and their reviewer labels. Build a separate, versioned development set with paraphrases and counterexamples grouped by repository and intent. Keep reviewer labels on the evaluation side and reserve a blind set for final acceptance.
+2. Evaluate candidate intent recognition from the public question and permitted pinned metadata. Explore generic clause decomposition and intent patterns with explicit abstention for ambiguity or unsupported wording. Benchmark-specific question IDs, full-question lookup tables, and reviewer obligation records must stay outside the generator inputs.
+3. Measure automatic obligation recall and precision by intent, false positives and abstention, revision and scope correctness, and the share of cases that terminate with `NO_OBLIGATIONS`. Include multi-intent, ambiguous, unsupported, and runtime questions. Check that runtime recognition retains uncertainty. Compare the frozen baseline and candidate on the same review population and set acceptance thresholds using development data before the blind run.
+4. Keep automated EERE, explicitly supplied obligations, and unavailable or abstained cases separately visible in reports. Verify that changing reviewer labels leaves generated obligations, adapter inputs, and execution traces identical. Retain all registered cases in the population so recognition failures remain visible in benchmark results.
+
+This readiness requirement is separate from the approved synthetic K7.3 pilot and the external S4–S7, retrieval, and generation integration work. No production K1 change or production benchmark run occurred.
+
+
+Closure verification used the existing offline Windows Python 3.11.9. Focused K7.3 passed 22 tests and the full suite passed 1,686 tests in 109.82 s, retaining all 1,684 baseline tests and adding two graph-scope cases. Both test commands and coverage extraction exited 0. No tests failed, skipped, xfailed, or deselected.
+
+| Coverage scope | Statements | Branches |
+| --- | ---: | ---: |
+| K7.3 pilot test | 387/387 (100%) | 51/52 (98.08%) |
+| EERE experiment runner | 512/520 (98.46%) | 148/156 (94.87%) |
+| All evaluation production modules | 1,257/1,265 (99.37%) | 380/388 (97.94%) |
+| EERE production modules | 2,306/2,311 (99.78%) | 869/878 (98.97%) |
+
+The remaining pilot branch is the final case-selector fallthrough in the six-case parameterized evidence check. Ruff lint, formatting for 62 files, and tracked and untracked whitespace checks passed. The repository-local Windows cache was absent; all six existing worker directories retained their metadata, and no closure coverage files remained. All four K7.1/K7.2 implementation and test hashes match the earlier baseline. Only this append and the K7.3 pilot test changed. HEAD remains 4a9aa12a1707a673d2c7a31c0748f459542ddfa1 and the index remains empty.
