@@ -40,6 +40,31 @@ def _line_count(text):
     return lines + bool(text and not text.endswith(("\r", "\n")))
 
 
+def test_p1_d_normalized_import_identifiers_preserve_original_pinned_evidence():
+    text = "from \u212aelvin import \u212aall as \u212aall_alias\n"
+    source = _snapshot([("\u212aelvin/app.py", text)])
+    parsed = parse_snapshot(source)
+    result = extract_snapshot_imports(parsed)
+    (occurrence,) = result.occurrences
+    assert (occurrence.module, occurrence.member, occurrence.alias) == (
+        "Kelvin",
+        "Kall",
+        "Kall_alias",
+    )
+    assert occurrence.location.file_id == source.revision.file_id_for(
+        "\u212aelvin/app.py"
+    )
+    assert (
+        read_source_span(
+            occurrence.location,
+            source.revision,
+            files=source.files,
+            source_texts=source.source_texts,
+        )
+        == text
+    )
+
+
 def _snapshot(entries, revision=None, discovery_skips=(), content_skips=()):
     revision = revision or CommitRef(repo_id="imports", commit="a" * 40)
     files, texts = {}, {}

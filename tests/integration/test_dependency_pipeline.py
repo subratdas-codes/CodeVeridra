@@ -589,3 +589,140 @@ def test_p1_c_multi_root_missing_relative_import_preserves_pipeline(tmp_path):
     assert dependency.resolution.module.reason.value == "relative_context_ambiguous"
     assert p["dependencies"].statistics.total_dependency_occurrences == 1
     assert p["dependencies"].statistics.unresolved == 1
+
+
+def test_p1_d_distinct_unicode_git_tree_paths_and_dirty_isolation(tmp_path):
+    # Build blobs/tree directly: independent of Windows filename equivalence.
+    git(tmp_path, "init", "--template=")
+
+    def object_command(*args, data):
+        env = {k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                *args,
+            ],
+            cwd=tmp_path,
+            env=env,
+            input=data,
+            check=True,
+            capture_output=True,
+            timeout=10,
+        ).stdout.strip()
+
+    files = {
+        "app.py": "from \u212aelvin import run as invoke\ninvoke()",
+        "Kelvin.py": "def run(): pass",
+        "\u212aelvin.py": "def different(): pass",
+    }
+    tree_entries = []
+    for path, text in sorted(files.items()):
+        blob = object_command("hash-object", "-w", "--stdin", data=text.encode())
+        tree_entries.append(b"100644 blob " + blob + b"\t" + path.encode() + b"\0")
+    tree = object_command("mktree", "-z", data=b"".join(tree_entries))
+    commit = object_command(
+        "commit-tree", tree.decode(), data=b"unicode fixture\n"
+    ).decode()
+    revision = CommitRef(repo_id="integration", commit=commit)
+    (tmp_path / "app.py").write_text("dirty unrelated()", encoding="utf-8")
+    p = pipeline(tmp_path, revision)
+    paths = {f.path for f in p["source"].files.values()}
+    assert paths == set(files)
+    assert revision.file_id_for("Kelvin.py") != revision.file_id_for("\u212aelvin.py")
+    assert len(p["called"]) == 1
+    assert p["dependencies"].statistics.resolved == 2
+    for record in p["dependencies"].dependencies:
+        assert record.state is Resolution.RESOLVED
+        symbol = p["symbols"].symbols[record.selected.symbol_id]
+        assert symbol.qualified_name == "run"
+        assert symbol.location.file_id == revision.file_id_for("Kelvin.py")
+        assert record.source_file.revision == revision
+    assert p["source"].source_texts[revision.file_id_for("app.py")] == files["app.py"]
+    repeated = pipeline(tmp_path, revision)
+    assert p["dependencies"] == repeated["dependencies"]
+    assert p["index"] == repeated["index"]
+    with pytest.raises(ValueError, match="inventor|revision|AST"):
+        consolidate_dependency_resolutions(
+            p["parsed"],
+            p["calls"],
+            replace(
+                p["symbols"], revision=CommitRef(repo_id="integration", commit="f" * 40)
+            ),
+            p["imports"],
+            p["index"],
+            p["imported"],
+            p["called"],
+        )
+
+
+@pytest.mark.parametrize(
+    "hook",
+    [
+        "def __getattr__(name): return unknown",
+        "if flag:\n def __getattr__(name): return unknown",
+    ],
+)
+def test_p1_e_dynamic_package_candidates_survive_pinned_consolidation(tmp_path, hook):
+    revision = commit_fixture(
+        tmp_path,
+        {
+            "app.py": "from pkg import child\nchild.run()",
+            "pkg/__init__.py": hook,
+            "pkg/child.py": "def run(): pass",
+        },
+    )
+    p = pipeline(tmp_path, revision)
+    records = p["dependencies"].dependencies
+    imported = next(r for r in records if r.category is DependencyCategory.IMPORT)
+    assert imported.state is Resolution.UNCERTAIN and imported.selected is None
+    assert len(imported.candidates) == 1
+    assert imported.candidates[0].module.path == "pkg/child.py"
+    assert imported.candidates[0].module.source_file.file_id == revision.file_id_for(
+        "pkg/child.py"
+    )
+    called = next(r for r in records if r.category is DependencyCategory.CALL)
+    assert called.state is Resolution.UNRESOLVED and called.selected is None
+    stats = p["dependencies"].statistics
+    assert (stats.resolved, stats.uncertain, stats.unresolved) == (0, 1, 1)
+    assert stats.total_dependency_occurrences == 2
+    assert all(r.source_file.revision == revision for r in records)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_p1_f_implicit_callbacks_preserve_source_occurrence_inventory(tmp_path, late):
+    declaration = "def target(): pass\n"
+    text = "def callback(self): target()\nclass Manager:\n __enter__=callback\nmanager=Manager()\n"
+    text += (
+        (declaration if late else "")
+        + "with manager: pass\n"
+        + ("" if late else declaration)
+    )
+    revision = commit_fixture(tmp_path, {"app.py": text})
+    (tmp_path / "app.py").write_text("dirty", encoding="utf-8")
+    p = pipeline(tmp_path, revision)
+    assert len(p["called"]) == 2  # target() and Manager(), no implicit call records.
+    target = next(
+        r
+        for r in p["dependencies"].dependencies
+        if r.resolution.occurrence.target_parts == ("target",)
+    )
+    assert target.state is (Resolution.RESOLVED if late else Resolution.UNCERTAIN)
+    ids = (
+        [target.selected.symbol_id]
+        if late
+        else [c.symbol_id for c in target.candidates]
+    )
+    assert [p["symbols"].symbols[t].qualified_name for t in ids] == ["target"]
+    assert target.source_file.revision == revision
+    assert target.location.file_id == revision.file_id_for("app.py")
+    stats = p["dependencies"].statistics
+    assert stats.total_dependency_occurrences == 2
+    assert (stats.resolved, stats.uncertain, stats.unresolved) == (
+        (2, 0, 0) if late else (1, 1, 0)
+    )
+    assert p["source"].source_texts[revision.file_id_for("app.py")] == text

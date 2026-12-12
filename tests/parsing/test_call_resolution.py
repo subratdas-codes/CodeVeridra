@@ -633,3 +633,245 @@ def test_p1_a_imported_calls_retain_both_conditional_symbol_ids():
     assert results[0].state is Resolution.UNCERTAIN
     assert set(results[0].candidate_ids) == expected
     assert results[0].target_id is None
+
+
+def test_p1_f_aliased_enter_invokes_before_target_binding():
+    args, results = analyze(
+        "def enter(self): target()\n"
+        "class Manager:\n __enter__=enter\n def __exit__(self, *args): pass\n"
+        "manager=Manager()\nwith manager: pass\ndef target(): pass"
+    )
+    result = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert result.state is Resolution.UNCERTAIN
+    assert result.target_id is None
+    assert [args[2].symbols[t].qualified_name for t in result.candidate_ids] == [
+        "target"
+    ]
+
+
+@pytest.mark.parametrize(
+    "physical", [("Kelvin.py",), ("\u212aelvin.py",), ("Kelvin.py", "\u212aelvin.py")]
+)
+@pytest.mark.parametrize(
+    "statement,expression",
+    [
+        ("import \u212aelvin as service", "service.run()"),
+        ("from \u212aelvin import run as \u212aall", "\u212aall()"),
+    ],
+)
+def test_p1_d_unicode_imported_calls_select_only_physical_match(
+    physical, statement, expression
+):
+    args, results = analyze(
+        statement + "\n" + expression, [(p, "def run(): pass") for p in physical]
+    )
+    (result,) = results
+    if "Kelvin.py" in physical:
+        assert result.state is Resolution.RESOLVED
+        assert args[2].symbols[result.target_id].location.file_id == args[
+            0
+        ].revision.file_id_for("Kelvin.py")
+    else:
+        assert result.state is Resolution.UNRESOLVED
+        assert result.target_id is None and result.candidate_ids == ()
+    assert results == resolve_calls(*args)
+
+
+@pytest.mark.parametrize(
+    "statement,expression,state",
+    [
+        ("from pkg import child", "child.run()", Resolution.UNRESOLVED),
+        ("import pkg as p", "p.stable()", Resolution.RESOLVED),
+        ("import pkg as p", "p.missing()", Resolution.UNRESOLVED),
+    ],
+)
+def test_p1_e_dynamic_package_downstream_calls(statement, expression, state):
+    args, results = analyze(
+        statement + "\n" + expression,
+        [
+            (
+                "pkg/__init__.py",
+                "def __getattr__(name): return unknown\ndef stable(): pass",
+            ),
+            ("pkg/child.py", "def run(): pass"),
+        ],
+    )
+    result = next(r for r in results if r.occurrence.source_file.path == "app.py")
+    assert result.state is state
+    if state is Resolution.RESOLVED:
+        assert args[2].symbols[result.target_id].qualified_name == "stable"
+    else:
+        assert result.target_id is None and result.candidate_ids == ()
+
+
+@pytest.mark.parametrize("method", ["__enter__", "__exit__", "__aenter__", "__aexit__"])
+@pytest.mark.parametrize("alias", [False, True])
+@pytest.mark.parametrize("late", [False, True])
+def test_p1_f_callback_binding_and_invocation_order(method, alias, late):
+    asynchronous = method.startswith("__a")
+    prefix = "async " if asynchronous else ""
+    definitions = (
+        f"{prefix}def callback(self, *args): target()\nclass Manager:\n {method}=callback\n"
+        if alias
+        else f"class Manager:\n {prefix}def {method}(self, *args): target()\n"
+    )
+    declaration = "def target(): pass\n"
+    invocation = (
+        "async def boot():\n async with manager: pass\nboot()\n"
+        if asynchronous
+        else "with manager: pass\n"
+    )
+    text = (
+        definitions
+        + "manager=Manager()\n"
+        + (declaration if late else "")
+        + invocation
+        + ("" if late else declaration)
+    )
+    args, results = analyze(text)
+    result = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert result.state is (Resolution.RESOLVED if late else Resolution.UNCERTAIN)
+    if late:
+        assert args[2].symbols[result.target_id].qualified_name == "target"
+    else:
+        assert result.target_id is None
+        assert [args[2].symbols[t].qualified_name for t in result.candidate_ids] == [
+            "target"
+        ]
+    assert len(results) == (3 if asynchronous else 2)
+    assert results == resolve_calls(*args)
+
+
+@pytest.mark.parametrize(
+    "invocation",
+    [
+        "with manager: pass\ndef target(): pass\nwith manager: pass",
+        "with manager, manager: pass\ndef target(): pass",
+        "with manager:\n with manager: pass\ndef target(): pass",
+        "def boot():\n with manager: pass\nboot()\ndef target(): pass",
+        "def boot():\n with manager: pass\ndef bridge(): boot()\nbridge()\ndef target(): pass\nboot()",
+    ],
+)
+def test_p1_f_multiple_nested_indirect_and_earliest_contexts(invocation):
+    args, results = analyze(
+        "def callback(self): bridge_target()\n"
+        "alias=callback\nclass Manager:\n __enter__=alias\n"
+        "def bridge_target(): target()\nmanager=Manager()\n" + invocation
+    )
+    target = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert target.state is Resolution.UNCERTAIN
+    assert target.target_id is None and len(target.candidate_ids) == 1
+    assert args[2].symbols[target.candidate_ids[0]].qualified_name == "target"
+    assert results == resolve_calls(*args)
+
+
+@pytest.mark.parametrize("expression", ["unknown", "choose()", "managers[0]"])
+def test_p1_f_unknown_manager_conservatively_exposes_possible_callbacks(expression):
+    _, results = analyze(
+        "class Manager:\n def __enter__(self): target()\n"
+        f"with {expression}: pass\ndef target(): pass"
+    )
+    target = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert target.state is Resolution.UNCERTAIN
+    assert target.target_id is None and target.candidate_ids
+
+
+def test_p1_f_known_manager_does_not_invoke_unrelated_body():
+    _, results = analyze(
+        "def unrelated(): later()\nclass Manager:\n def __enter__(self): stable()\n"
+        "def stable(): pass\nmanager=Manager()\nwith manager: pass\ndef later(): pass"
+    )
+    targets = {r.occurrence.target_parts: r for r in results}
+    assert targets[("later",)].state is Resolution.RESOLVED
+    assert targets[("stable",)].state is Resolution.RESOLVED
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "__enter__=unknown",
+        "__enter__=callback\n __enter__=unknown",
+        "if flag: __enter__=callback",
+        "__enter__=Other.enter",
+    ],
+)
+def test_p1_f_uncertain_or_indirect_method_binding_is_conservative(binding):
+    _, results = analyze(
+        "def callback(self): target()\nclass Other:\n def enter(self): target()\n"
+        "class Manager:\n "
+        + binding
+        + "\nmanager=Manager()\nwith manager: pass\ndef target(): pass"
+    )
+    targets = [r for r in results if r.occurrence.target_parts == ("target",)]
+    assert targets
+    # The syntactically available callback is either linked directly or exposed
+    # by the unknown-callback fallback; neither may claim completed initialization.
+    for result in targets:
+        if result.occurrence.body_owner.qualified_name == "callback":
+            if binding == "__enter__=Other.enter":
+                continue
+            assert result.state is Resolution.UNCERTAIN
+        if (
+            result.occurrence.body_owner.qualified_name == "Other.enter"
+            and binding == "__enter__=Other.enter"
+        ):
+            assert result.state is Resolution.UNCERTAIN
+
+
+def test_p1_f_context_budget_exhaustion_keeps_candidates(monkeypatch):
+    from src.parsing import call_resolution
+
+    monkeypatch.setattr(call_resolution, "_INITIALIZATION_ANALYSIS_LIMIT", 1)
+    _, results = analyze(
+        "def target(): pass\nclass Manager:\n def __enter__(self): target()\nwith Manager(): pass"
+    )
+    assert all(r.state is not Resolution.RESOLVED for r in results)
+    assert all(
+        r.reason == "initialization_analysis_limit" for r in results if r.candidate_ids
+    )
+
+
+@pytest.mark.parametrize(
+    "binding", ["__enter__=factory()", "@decorate\n def __enter__(self): pass"]
+)
+def test_p1_f_unknown_factory_or_decorator_return_uses_fallback(binding):
+    _, results = analyze(
+        "def callback(self): target()\ndef factory(): return callback\n"
+        "class Manager:\n "
+        + binding
+        + "\nmanager=Manager()\nwith manager: pass\ndef target(): pass"
+    )
+    target = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert target.state is Resolution.UNCERTAIN and target.target_id is None
+
+
+def test_p1_f_alias_cycle_terminates_without_resolution_claim():
+    _, results = analyze(
+        "def callback(self): target()\na=b\nb=a\nclass Manager:\n __enter__=a\n"
+        "manager=Manager()\nwith manager: pass\ndef target(): pass"
+    )
+    target = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert target.state is Resolution.UNCERTAIN and target.target_id is None
+
+
+@pytest.mark.parametrize("method", ["__enter__", "__init__"])
+def test_p1_f_unknown_factory_can_return_nested_callback(method):
+    _, results = analyze(
+        "def factory():\n def nested(self): target()\n return nested\n"
+        f"class Manager:\n {method}=factory()\nmanager=Manager()\n"
+        "with manager: pass\ndef target(): pass"
+    )
+    result = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert result.state is Resolution.UNCERTAIN
+    assert result.target_id is None and result.candidate_ids
+
+
+def test_p1_f_custom_new_may_return_different_manager_type():
+    _, results = analyze(
+        "def callback(self): target()\nclass Other:\n __enter__=callback\nother=Other()\n"
+        "class Manager:\n def __new__(cls): return other\n def __enter__(self): pass\n"
+        "with Manager(): pass\ndef target(): pass"
+    )
+    target = next(r for r in results if r.occurrence.target_parts == ("target",))
+    assert target.state is Resolution.UNCERTAIN
+    assert target.target_id is None and target.candidate_ids

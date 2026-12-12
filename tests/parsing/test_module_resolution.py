@@ -301,15 +301,15 @@ def test_duplicate_occurrences_aliases_and_case_sensitive_names_are_preserved():
     assert set(index.candidates) >= {"Foo", "foo"}
 
 
-def test_unicode_module_identity_uses_nfkc_without_changing_path():
+def test_unicode_module_identity_preserves_physical_lookup_spelling():
     _, _, _, index, (result,) = _analyze(
         [("app.py", "import \u212aelvin\n"), ("\u212aelvin.py", "")]
     )
     assert result.occurrence.module == "Kelvin"
-    assert result.module.state is Resolution.RESOLVED
-    assert result.module.selected.module_name == "Kelvin"
-    assert result.module.selected.path == "\u212aelvin.py"
-    assert index.candidates["Kelvin"][0].path == "\u212aelvin.py"
+    assert result.module.state is Resolution.UNRESOLVED
+    assert result.module.selected is None and result.module.candidates == ()
+    assert "Kelvin" not in index.candidates
+    assert index.candidates["\u212aelvin"][0].path == "\u212aelvin.py"
 
 
 def test_cross_revision_s3_and_s4_inputs_are_rejected():
@@ -601,3 +601,158 @@ def test_export_evidence_is_immutable_and_malformed_records_rejected():
     (result,) = resolve_imports(legacy, index)
     assert result.member.state is Resolution.UNCERTAIN
     assert result.member.reason is ResolutionReason.EXPORT_BINDING_UNVERIFIED
+
+
+def test_p1_d_physical_compatibility_filename_is_not_normalized():
+    _, _, _, _, (result,) = _analyze(
+        [("app.py", "import \u212aelvin"), ("\u212aelvin.py", "")]
+    )
+    assert result.occurrence.module == "Kelvin"
+    assert result.module.state is Resolution.UNRESOLVED
+    assert result.module.selected is None and result.module.candidates == ()
+
+
+def test_p1_e_dynamic_package_hook_must_not_select_child():
+    _, _, _, _, (result,) = _analyze(
+        [
+            ("app.py", "from pkg import child"),
+            ("pkg/__init__.py", "def __getattr__(name): return unknown"),
+            ("pkg/child.py", ""),
+        ]
+    )
+    assert result.member.state is Resolution.UNCERTAIN
+    assert result.member.selected is None
+    assert [c.path for c in result.member.candidates] == ["pkg/child.py"]
+
+
+@pytest.mark.parametrize("spelling", ["Kelvin", "\u212aelvin"])
+@pytest.mark.parametrize(
+    "physical", [("Kelvin.py",), ("\u212aelvin.py",), ("Kelvin.py", "\u212aelvin.py")]
+)
+def test_p1_d_absolute_physical_names(spelling, physical):
+    source, imports, _, index, results = _analyze(
+        [("app.py", f"import {spelling} as module"), *[(p, "") for p in physical]]
+    )
+    (result,) = results
+    assert result.occurrence.module == "Kelvin"
+    assert result.occurrence.bound_name == "module"
+    if "Kelvin.py" in physical:
+        assert result.module.state is Resolution.RESOLVED
+        assert result.module.selected.path == "Kelvin.py"
+        assert (
+            result.module.selected.source_file.file_id
+            == source.revision.file_id_for("Kelvin.py")
+        )
+    else:
+        assert result.module.state is Resolution.UNRESOLVED
+        assert not result.module.candidates and result.module.selected is None
+    if len(physical) == 2:
+        assert (
+            index.candidates["Kelvin"][0].source_file.file_id
+            != index.candidates["\u212aelvin"][0].source_file.file_id
+        )
+    assert results == resolve_imports(imports, index)
+
+
+@pytest.mark.parametrize("package", ["Kelvin", "\u212aelvin"])
+@pytest.mark.parametrize("roots", [("",), ("", "src")])
+def test_p1_d_relative_parent_is_physical_and_child_is_ast_name(package, roots):
+    _, imports, _, index, results = _analyze(
+        [
+            (f"src/{package}/__init__.py", ""),
+            ("src/__init__.py", ""),
+            (
+                f"src/{package}/app.py",
+                "from .Kelvin import run\nfrom .\u212aelvin import run as other",
+            ),
+            (f"src/{package}/Kelvin.py", "def run(): pass"),
+            (f"src/{package}/\u212aelvin.py", "def run(): pass"),
+        ],
+        roots=roots,
+    )
+    expected_state = Resolution.RESOLVED if roots == ("",) else Resolution.UNCERTAIN
+    for result in results:
+        assert result.member.state is expected_state
+        assert {c.path for c in result.member.candidates} == {
+            f"src/{package}/Kelvin.py"
+        }
+        assert all(package in c.module_name for c in result.module.candidates)
+    assert results == resolve_imports(imports, index)
+
+
+@pytest.mark.parametrize(
+    "physical,expected",
+    [("Kelvin", Resolution.RESOLVED), ("\u212aelvin", Resolution.UNRESOLVED)],
+)
+def test_p1_d_absolute_package_component(physical, expected):
+    _, _, _, _, (result,) = _analyze(
+        [
+            ("app.py", "from \u212aelvin.nested import \u212aall as invoke"),
+            (f"{physical}/__init__.py", ""),
+            (f"{physical}/nested.py", "def \u212aall(): pass"),
+        ]
+    )
+    assert result.module.state is expected
+    if expected is Resolution.RESOLVED:
+        assert result.member.state is Resolution.RESOLVED
+        assert result.member.selected.path == "Kelvin/nested.py"
+        assert result.member.selected.name == "Kall"
+    else:
+        assert result.member.state is Resolution.UNRESOLVED
+        assert result.member.selected is None
+
+
+@pytest.mark.parametrize(
+    "hook,state",
+    [
+        ("", Resolution.RESOLVED),
+        ("def __getattr__(name): return unknown", Resolution.UNCERTAIN),
+        ("if flag:\n def __getattr__(name): return unknown", Resolution.UNCERTAIN),
+        ("def __getattr__(name): return unknown\ndel __getattr__", Resolution.RESOLVED),
+        (
+            "def __getattr__(name): return unknown\nif flag: del __getattr__",
+            Resolution.UNCERTAIN,
+        ),
+        ("def __getattr__(name): return unknown\n__getattr__=0", Resolution.UNCERTAIN),
+        ("__getattr__=unknown", Resolution.UNCERTAIN),
+        ("from external import hook as __getattr__", Resolution.UNCERTAIN),
+        ("def hook(name): return unknown\n__getattr__=hook", Resolution.UNCERTAIN),
+    ],
+)
+def test_p1_e_hook_binding_fallback(hook, state):
+    source, imports, _, index, results = _analyze(
+        [
+            ("app.py", "from pkg import child"),
+            ("pkg/__init__.py", hook),
+            ("pkg/child.py", ""),
+        ]
+    )
+    result = next(
+        r
+        for r in results
+        if r.occurrence.location.file_id == source.revision.file_id_for("app.py")
+    )
+    assert result.member.state is state
+    assert [c.path for c in result.member.candidates] == ["pkg/child.py"]
+    assert (result.member.selected is None) == (state is Resolution.UNCERTAIN)
+    assert results == resolve_imports(imports, index)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_p1_e_hook_does_not_invent_targets_or_hide_explicit_exports(explicit):
+    _, _, _, _, (result,) = _analyze(
+        [
+            ("app.py", "from pkg import child"),
+            (
+                "pkg/__init__.py",
+                "def __getattr__(name): return unknown\n"
+                + ("def child(): pass" if explicit else ""),
+            ),
+        ]
+    )
+    if explicit:
+        assert result.member.state is Resolution.RESOLVED
+        assert result.member.selected.kind is MemberTargetKind.SYMBOL
+    else:
+        assert result.member.state is Resolution.UNRESOLVED
+        assert result.member.selected is None and result.member.candidates == ()

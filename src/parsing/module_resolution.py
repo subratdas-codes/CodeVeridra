@@ -1,7 +1,6 @@
 """Conservative static module indexing and import resolution for one snapshot."""
 
 import re
-import unicodedata
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -373,7 +372,23 @@ def _export_status(index, file_id, name):
                     "overwrite": ResolutionReason.EXPORT_BINDING_OVERWRITTEN,
                     "delete": ResolutionReason.EXPORT_BINDING_DELETED,
                 }[operation.kind]
-    return _ExportStatus(frozenset(candidates), uncertain or dynamic, blocked, reason)
+    # Missing attributes may be supplied by module __getattr__ before package
+    # submodule fallback. Its unknown return value is never a symbol candidate.
+    hook = False
+    if not candidates:
+        for operation in proof.operations:
+            if operation.kind == "dynamic" and operation.name in (None, "__getattr__"):
+                hook = True
+            elif operation.name == "__getattr__":
+                if operation.kind == "delete" and not operation.conditional:
+                    hook = False
+                elif operation.kind != "delete":
+                    # A noncallable overwrite may fail instead of importing a
+                    # child, so it cannot justify a resolved submodule either.
+                    hook = True
+    return _ExportStatus(
+        frozenset(candidates), uncertain or dynamic or hook, blocked, reason
+    )
 
 
 def _under_root(path: str, root: str) -> str | None:
@@ -396,10 +411,11 @@ def _module_parts(
         kind = ModuleKind.PACKAGE
     if not original:
         return None
-    normalized = tuple(unicodedata.normalize("NFKC", part) for part in original)
-    if any(not part.isidentifier() for part in normalized):
+    if any(not part.isidentifier() for part in original):
         return None
-    return normalized, tuple(original), kind
+    # AST import identifiers are normalized by Python; physical path components
+    # are literal lookup names, including the parent of a relative import.
+    return tuple(original), tuple(original), kind
 
 
 def _candidate_key(candidate: ModuleCandidate) -> tuple[str, str, str, str, str]:
@@ -437,9 +453,9 @@ def build_module_index(
 ) -> ModuleIndex:
     """Index parsed modules and retain rejected/skipped paths as incomplete candidates.
 
-    Only explicitly configured repository-relative roots are considered. Python
-    identifiers use NFKC-normalized module keys, while candidate paths retain
-    their original repository spelling. Implicit namespace directories are
+    Only explicitly configured repository-relative roots are considered. Physical
+    module keys retain literal path spelling; Python normalizes AST identifiers.
+    Relative parents retain their physical package spelling. Namespace directories are
     represented as unsupported candidates and are never selected as resolved.
     """
     if not isinstance(policy, ModuleIndexPolicy):

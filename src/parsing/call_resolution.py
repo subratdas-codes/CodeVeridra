@@ -105,6 +105,7 @@ class _Scope:
         default_factory=lambda: defaultdict(list)
     )
     wildcard: bool = False
+    aliases: dict[str, list[ast.AST]] = field(default_factory=lambda: defaultdict(list))
 
 
 @dataclass
@@ -113,6 +114,7 @@ class _File:
     scopes: dict[SourceID, _Scope]
     unsupported: str | None = None
     initialization_effects: list[tuple[int, int]] = field(default_factory=list)
+    context_managers: list[tuple[ast.AST, _Scope]] = field(default_factory=list)
 
 
 def _position(node):
@@ -152,6 +154,13 @@ def _file_bindings(entry, imports):
             raise ValueError("Binding traversal exceeds S2 visit ceiling")
         node, scope, conditional, special = item
         body_scope = scope
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            result.context_managers.append((node, scope))
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    scope.aliases[target.id].append(node.value)
         if _enclosing_function(scope) is None and (
             isinstance(node, (ast.Import, ast.ImportFrom))
             or isinstance(node, _DEFS)
@@ -577,6 +586,147 @@ def _guard_initialization(results, files, symbols, imported, module_index):
                     for function_id in sorted(callable_scopes[symbol_id]):
                         seed(function_id, position)
 
+        all_scopes = {
+            symbol_id: scope
+            for file in files.values()
+            for symbol_id, scope in file.scopes.items()
+        }
+
+        def references(expression, scope):
+            """Possible declarations through simple aliases, never value evaluation.
+
+            Used only for implicit initialization edges. Public binding and call
+            records retain their existing semantics. Cycles use finite worklists.
+            """
+            pending = [(expression, scope, False)]
+            seen = set()
+            found = set()
+            unsupported = False
+            while pending:
+                tick()
+                value, owner, constructed = pending.pop()
+                identity = (
+                    ("name", value.id) if isinstance(value, ast.Name) else id(value)
+                )
+                key = (identity, id(owner), constructed)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if isinstance(value, ast.Call):
+                    # Only class construction is accepted by the caller. A
+                    # factory function's return type is deliberately unknown.
+                    pending.append((value.func, owner, True))
+                elif isinstance(value, ast.Name):
+                    bound_owner, bindings, _ = _lookup(owner, value.id)
+                    if not bindings:
+                        unsupported = True
+                    for binding in bindings:
+                        tick()
+                        if binding.symbol:
+                            found.add(binding.symbol.symbol_id)
+                            unsupported |= bool(binding.node.decorator_list) or (
+                                constructed
+                                and not isinstance(binding.node, ast.ClassDef)
+                            )
+                        elif binding.evidence.kind == "import":
+                            targets = _import_targets(binding)
+                            found.update(targets)
+                            unsupported |= not bool(targets)
+                            if constructed:
+                                unsupported |= any(
+                                    all_scopes[t].kind != "class" for t in targets
+                                )
+                        elif bound_owner.aliases.get(value.id):
+                            pending.extend(
+                                (alias, bound_owner, constructed)
+                                for alias in bound_owner.aliases[value.id]
+                            )
+                        else:
+                            unsupported = True
+                elif isinstance(value, ast.Attribute) and isinstance(
+                    value.value, ast.Name
+                ):
+                    _, bindings, _ = _lookup(owner, value.value.id)
+                    matched = False
+                    for binding in bindings:
+                        tick()
+                        if binding.symbol and binding.symbol.symbol_id in all_scopes:
+                            member_scope = all_scopes[binding.symbol.symbol_id]
+                            if (
+                                member_scope.kind == "class"
+                                and value.attr in member_scope.bindings
+                            ):
+                                pending.append(
+                                    (ast.Name(id=value.attr), member_scope, constructed)
+                                )
+                                matched = True
+                    unsupported |= not matched
+                else:
+                    unsupported = True
+            return found, unsupported or not found
+
+        def methods(class_id, names):
+            owner = all_scopes.get(class_id)
+            if owner is None or owner.kind != "class":
+                return set(), True
+            declaration = declarations[class_id][2].node
+            unsupported = bool(
+                declaration.bases or declaration.keywords or declaration.decorator_list
+            )
+            if names != ("__new__", "__init__") and "__new__" in owner.bindings:
+                # __new__ can return another type; do not infer an instance's
+                # context protocol solely from the class named in a Call.
+                unsupported = True
+            targets = set()
+            for name in names:
+                tick()
+                if name not in owner.bindings:
+                    continue
+                refs, unknown_binding = references(ast.Name(id=name), owner)
+                unsupported |= unknown_binding
+                for target in refs:
+                    tick()
+                    if target in scopes:
+                        targets.add(target)
+                    else:
+                        unsupported = True
+            return targets, unsupported
+
+        # With/async-with invoke methods even without an explicit source Call.
+        # These edges remain private; extraction and occurrence counts do not change.
+        for file_id, file in files.items():
+            for node, scope in file.context_managers:
+                function_id = _enclosing_function(scope)
+                position = (node.lineno, node.col_offset)
+                names = (
+                    ("__aenter__", "__aexit__")
+                    if isinstance(node, ast.AsyncWith)
+                    else ("__enter__", "__exit__")
+                )
+                for item in node.items:
+                    tick()
+                    refs, unsupported = references(item.context_expr, scope)
+                    callbacks = set()
+                    for target in sorted(refs):
+                        targets, unknown_methods = methods(target, names)
+                        callbacks.update(targets)
+                        unsupported |= unknown_methods
+                    for target in sorted(callbacks):
+                        if function_id is None:
+                            seed(
+                                target,
+                                position if scopes[target] == file_id else (0, 0),
+                            )
+                        else:
+                            edges[function_id].add(target)
+                    if unsupported:
+                        if function_id is None:
+                            # An unknown factory/decorator can return a closure,
+                            # so include available nested declarations as well.
+                            expose(file_id, position, False)
+                        else:
+                            unknown.add(function_id)
+
         for result in results:
             tick()
             call = result.occurrence
@@ -590,19 +740,37 @@ def _guard_initialization(results, files, symbols, imported, module_index):
             function_id = _enclosing_function(scope)
             targets = (result.target_id,) if result.target_id else result.candidate_ids
             local_targets = set()
+            known_constructor = False
+            unknown_constructor = False
             for target in targets:
                 tick()
                 if symbols[target].location.file_id == file_id:
-                    local_targets.update(callable_scopes[target])
+                    if all_scopes[target].kind == "class":
+                        constructors, unsupported = methods(
+                            target, ("__new__", "__init__")
+                        )
+                        local_targets.update(constructors)
+                        known_constructor = True
+                        unknown_constructor |= unsupported
+                    else:
+                        local_targets.update(callable_scopes[target])
             if function_id is None:
                 position = (call.location.start_line, call.start_column)
                 for target in sorted(local_targets):
-                    seed(target, position)
-                if not local_targets or call.special_scopes:
-                    expose(file_id, position, True)
+                    seed(target, position if scopes[target] == file_id else (0, 0))
+                if (
+                    (not local_targets and not known_constructor)
+                    or unknown_constructor
+                    or call.special_scopes
+                ):
+                    expose(file_id, position, not unknown_constructor)
             else:
                 edges[function_id].update(local_targets)
-                if not local_targets or call.special_scopes:
+                if (
+                    (not local_targets and not known_constructor)
+                    or unknown_constructor
+                    or call.special_scopes
+                ):
                     unknown.add(function_id)
         for file_id, file in files.items():
             for position in file.initialization_effects:
@@ -612,7 +780,10 @@ def _guard_initialization(results, files, symbols, imported, module_index):
             function_id = queue.popleft()
             position = earliest[function_id]
             for target in sorted(edges[function_id]):
-                seed(target, position)
+                seed(
+                    target,
+                    position if scopes[target] == scopes[function_id] else (0, 0),
+                )
             if function_id in unknown:
                 expose(scopes[function_id], position, False)
 
