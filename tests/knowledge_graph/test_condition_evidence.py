@@ -1,11 +1,14 @@
 """Independent expression/header/transition expectations; fixture code stays inert."""
 
+import ast
 import copy
+import tokenize
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
 from src.knowledge_graph.condition_evidence import (
+    _Tokens,
     build_condition_evidence_v1,
     build_context_evidence_v1,
     build_transition_evidence_v1,
@@ -499,3 +502,129 @@ def test_historical_git_p1_condition_evidence_preserves_native_projection(tmp_pa
         for e in before.relationships
         if e.kind.value == "calls"
     )
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\n", "\r"])
+def test_decomposed_unicode_exact_expression_header_and_byte_spans(newline):
+    text = newline.join(
+        ["def send(): pass", "if (", "    cafe\u0301", "):", "    send()", ""]
+    )
+    data = prepared(text)
+    (condition,) = syntax(data)
+    fid = data[2].source_file.file_id
+    assert condition.identity == (fid, 0) and condition.node_ordinal == 4
+    assert condition.ast_expression.text == "cafe\u0301"
+    # Four ASCII spaces + four ASCII letters + a two-byte combining acute.
+    assert condition.ast_expression.span == ByteSpanV1(fid, 3, 4, 3, 10)
+    assert condition.header.text == f"if ({newline}    cafe\u0301{newline}):"
+    assert condition.header.span == ByteSpanV1(fid, 2, 0, 4, 2)
+    assert condition.header.span.to_location().end_line == 4
+    assert ast.parse(text).body[1].test.id == "caf\u00e9"
+    assert pairs(call_contexts(data)[0].execution_guards) == [(0, "if_true")]
+
+
+@pytest.mark.parametrize(
+    "identifier,normalized",
+    [
+        ("caf\u00e9", "caf\u00e9"),
+        ("a\u0301\u0327", "\u00e1\u0327"),
+        ("a\u0301suffix", "\u00e1suffix"),
+        ("a\u203fb", "a\u203fb"),
+        ("a\u00b7b", "a\u00b7b"),
+        ("\u2118", "\u2118"),
+        ("\u1885", "\u1885"),
+        ("\u212a\u0301", "\u1e30"),
+        ("if\u0301", "if\u0301"),
+        ("else\u0301", "els\u00e9"),
+    ],
+)
+def test_python_unicode_identifier_semantics_and_physical_spelling(
+    identifier, normalized
+):
+    text = f"if {identifier}: hit()\n"
+    assert identifier.isidentifier()
+    assert ast.parse(text).body[0].test.id == normalized
+    (condition,) = syntax(prepared(text))
+    assert condition.ast_expression.text == identifier
+    assert condition.header.text == f"if {identifier}:"
+    names = [t.string for t, *_ in _Tokens(text).entries if t.type == tokenize.NAME]
+    assert names == ["if", identifier, "hit"]
+
+
+def test_unicode_names_across_definitions_attributes_calls_and_nested_transitions():
+    text = (
+        "class Cla\u0301ss: pass\n"
+        "def se\u0301nd(ar\u0301g): pass\n"
+        "if cafe\u0301 and a\u0301:\n"
+        " if obj.at\u0301tr: se\u0301nd(a\u0301)\n"
+        " elif b\u0301: se\u0301nd(b\u0301)\n"
+        " else: se\u0301nd(cafe\u0301)\n"
+        "elif else\u0301: se\u0301nd(a\u0301)\n"
+        "else: se\u0301nd(b\u0301)\n"
+    )
+    data = prepared(text)
+    conditions = syntax(data)
+    assert [c.ast_expression.text for c in conditions] == [
+        "cafe\u0301 and a\u0301",
+        "obj.at\u0301tr",
+        "b\u0301",
+        "else\u0301",
+    ]
+    assert [c.header_keyword for c in conditions] == ["if", "if", "elif", "elif"]
+    assert [
+        (t.from_condition[1], t.keyword, t.next_condition and t.next_condition[1])
+        for t in transitions(data)
+    ] == [(0, "elif", 3), (1, "elif", 2), (2, "else", None), (3, "else", None)]
+    assert [pairs(c.execution_guards) for c in call_contexts(data).values()] == [
+        [(0, "if_true"), (1, "if_true")],
+        [(0, "if_true"), (1, "if_false"), (2, "if_true")],
+        [(0, "if_true"), (1, "if_false"), (2, "if_false")],
+        [(0, "if_false"), (3, "if_true")],
+        [(0, "if_false"), (3, "if_false")],
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "if $x: pass\n",
+        "if \u0301a: pass\n",
+        "if a\u200cb: pass\n",
+        "if a\u0378b: pass\n",
+        "if a \u0301: pass\n",
+        "if 'broken: pass\n",
+    ],
+)
+def test_invalid_unicode_or_other_error_tokens_still_reject(text):
+    with pytest.raises(SyntaxError):
+        ast.parse(text)
+    with pytest.raises(ValueError, match="invalid source tokens"):
+        _Tokens(text)
+
+
+def test_unicode_source_ast_contradiction_still_rejects():
+    result, source, native = prepared("if cafe\u0301: hit()\n")
+    bad = copy.deepcopy(result)
+    bad.parsed.outcome.body[0].test.id = "other"
+    with pytest.raises(ValueError):
+        syntax((bad, source, native))
+
+
+def test_identifier_tokens_must_match_physical_source(monkeypatch):
+    def wrong_tokens(_):
+        yield tokenize.TokenInfo(tokenize.NAME, "other", (1, 0), (1, 5), "valid\n")
+
+    monkeypatch.setattr(tokenize, "generate_tokens", wrong_tokens)
+    with pytest.raises(ValueError, match="disagrees with pinned source"):
+        _Tokens("valid\n")
+
+
+@pytest.mark.parametrize("spacing", [" ", "\t", " \t\f "])
+def test_tokenizer_fallback_whitespace_only_separates_valid_identifiers(spacing):
+    text = f"if{spacing}\u2118: hit()\n"
+    assert ast.parse(text).body[0].test.id == "\u2118"
+    (condition,) = syntax(prepared(text))
+    assert condition.header.text == f"if{spacing}\u2118:"
+    assert condition.ast_expression.text == "\u2118"
+    with pytest.raises(ValueError, match="invalid source tokens"):
+        _Tokens(f"if{spacing}$: hit()\n")

@@ -4,16 +4,25 @@ import ast
 import hashlib
 import json
 import struct
+import sys
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
 import pytest
 
 from src.knowledge_graph.consumer_contract import (
+    SUPPORTED_PRODUCER_VERSIONS,
     ConditionConfigV1,
     FrozenMap,
+    GraphEvidenceContentV1,
+    GraphEvidenceV1,
+    IngestionConfigV1,
+    InventoryStatusV1,
     LocationV1,
     NodeV1,
+    ParserRuntimeV1,
+    ParsingConfigV1,
+    ProducerConfigV1,
     RevisionV1,
 )
 from src.knowledge_graph.consumer_serialization import (
@@ -411,13 +420,43 @@ EMPTY_CONTENT_DIGEST = (
 )
 
 
-def test_independent_complete_empty_content_bytes_and_envelope():
-    from src.knowledge_graph.consumer_contract import build_graph_evidence_v1
-    from src.knowledge_graph.consumer_serialization import canonical_graph_evidence_v1
-    from tests.knowledge_graph.test_graph_evidence_builder import small_empty
+def synthetic_empty_evidence(runtime_version):
+    """Codec-only data fixture, not a historical producer/runtime invocation."""
+    producer_config = ProducerConfigV1(
+        SUPPORTED_PRODUCER_VERSIONS,
+        "a" * 40,
+        ParserRuntimeV1("cpython", runtime_version, (3, 11), "CVA1"),
+        IngestionConfigV1((), 1, 1, 0, 0, 0, False),
+        ParsingConfigV1(0, 1, 1, 0, 0, 0, 0),
+        ConditionConfigV1(1, 1, 0, 0),
+        ("",),
+    )
+    content = GraphEvidenceContentV1(
+        contract="codeveridra.graph-evidence/1",
+        revision=RevisionV1("dependencies", "a" * 40),
+        producer_config=producer_config,
+        files=(),
+        source_texts=FrozenMap({}),
+        symbols=(),
+        nodes=(),
+        inventory=InventoryStatusV1((), (), (), ()),
+        conditions=(),
+        records=(),
+        projected_identities=(),
+        omitted_identities=(),
+        control_flow_complete=False,
+    )
+    return GraphEvidenceV1(
+        content,
+        "codeveridra.graph-evidence.sha256/1",
+        fingerprint_content_bytes(canonical_value_bytes(content)),
+    )
 
-    graph, parsed, config = small_empty()
-    evidence = build_graph_evidence_v1(graph, parsed, producer_config=config)
+
+def test_independent_complete_empty_content_bytes_and_envelope():
+    from src.knowledge_graph.consumer_serialization import canonical_graph_evidence_v1
+
+    evidence = synthetic_empty_evidence((3, 11, 9))
     assert canonical_value_bytes(evidence.content) == EMPTY_CONTENT_BYTES
     expected_digest = hashlib.sha256(
         b"codeveridra.graph-evidence.sha256/1\0" + EMPTY_CONTENT_BYTES
@@ -432,6 +471,88 @@ def test_independent_complete_empty_content_bytes_and_envelope():
         + b'","fingerprint_policy":"codeveridra.graph-evidence.sha256/1"}'
     )
     assert canonical_graph_evidence_v1(evidence) == expected
+
+
+def test_live_builder_preserves_actual_runtime_through_codec_and_replay():
+    from src.knowledge_graph.consumer_contract import (
+        build_graph_evidence_v1,
+        canonical_graph_evidence_v1,
+        decode_graph_evidence_v1,
+        validate_replayed_graph_evidence_v1,
+    )
+    from tests.knowledge_graph.test_graph_evidence_builder import small_empty
+
+    graph, parsed, config = small_empty()
+    evidence = build_graph_evidence_v1(graph, parsed, producer_config=config)
+    assert config.runtime.version == tuple(sys.version_info[:3])
+    assert evidence.content.producer_config.runtime.version == tuple(
+        sys.version_info[:3]
+    )
+    content_bytes = canonical_value_bytes(evidence.content)
+    assert json.loads(content_bytes)["producer_config"]["runtime"]["version"] == [
+        {"int": hex(part)} for part in sys.version_info[:3]
+    ]
+    assert (
+        evidence.fingerprint
+        == hashlib.sha256(
+            b"codeveridra.graph-evidence.sha256/1\0" + content_bytes
+        ).hexdigest()
+    )
+    decoded = decode_graph_evidence_v1(canonical_graph_evidence_v1(evidence))
+    assert decoded.content == evidence.content
+    fresh_graph, fresh_parsed, fresh_config = small_empty()
+    rebuilt = build_graph_evidence_v1(
+        fresh_graph, fresh_parsed, producer_config=fresh_config
+    )
+    assert (
+        validate_replayed_graph_evidence_v1(decoded, independently_rebuilt=rebuilt)
+        is rebuilt
+    )
+
+
+@pytest.mark.parametrize("patch,tag", [(9, "0x9"), (18, "0x12")])
+def test_synthetic_runtime_configuration_encoding_and_decoding(patch, tag):
+    from src.knowledge_graph.consumer_contract import (
+        canonical_graph_evidence_v1,
+        decode_graph_evidence_v1,
+    )
+
+    # Both are synthetic records; this does not execute another Python runtime.
+    evidence = synthetic_empty_evidence((3, 11, patch))
+    content_bytes = canonical_value_bytes(evidence.content)
+    assert json.loads(content_bytes)["producer_config"]["runtime"]["version"] == [
+        {"int": "0x3"},
+        {"int": "0xb"},
+        {"int": tag},
+    ]
+    assert (
+        evidence.fingerprint
+        == hashlib.sha256(
+            b"codeveridra.graph-evidence.sha256/1\0" + content_bytes
+        ).hexdigest()
+    )
+    encoded = canonical_graph_evidence_v1(evidence)
+    decoded = decode_graph_evidence_v1(encoded)
+    assert decoded.content == evidence.content
+    assert decoded.content.producer_config.runtime.version == (3, 11, patch)
+    with pytest.raises(ValueError):
+        decode_graph_evidence_v1(encoded + b"\n")
+
+
+def test_synthetic_runtime_difference_changes_content_digest_and_rejects_replay():
+    from src.knowledge_graph.consumer_contract import (
+        canonical_graph_evidence_v1,
+        decode_graph_evidence_v1,
+        validate_replayed_graph_evidence_v1,
+    )
+
+    first, second = (synthetic_empty_evidence((3, 11, patch)) for patch in (9, 18))
+    assert canonical_value_bytes(first.content) != canonical_value_bytes(second.content)
+    assert first.fingerprint != second.fingerprint
+    candidate = decode_graph_evidence_v1(canonical_graph_evidence_v1(second))
+    # Tests comparison rejection only, not independent source provenance.
+    with pytest.raises(ValueError, match="canonical content"):
+        validate_replayed_graph_evidence_v1(candidate, independently_rebuilt=first)
 
 
 def test_explicit_codec_registry_covers_every_approved_record_field():

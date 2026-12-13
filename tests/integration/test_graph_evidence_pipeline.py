@@ -431,3 +431,63 @@ def test_historical_source_length_rejects_masked_limit_without_changing_artifact
         )
         == before
     )
+
+
+def test_decomposed_unicode_historical_artifact_decode_and_independent_replay(tmp_path):
+    import ast
+
+    from src.knowledge_graph.consumer_contract import (
+        ByteSpanV1,
+        decode_graph_evidence_v1,
+        validate_replayed_graph_evidence_v1,
+    )
+
+    raw = ("def send(): pass\r\nif (\r\n    cafe\u0301\r\n):\r\n    send()\r\n").encode(
+        "utf-8"
+    )
+    revision = commit_fixture(tmp_path, {"app.py": raw})
+    write_files(tmp_path, {"app.py": b"newer()\n"})
+    git(tmp_path, "add", "app.py")
+    git(tmp_path, "commit", "-m", "newer revision")
+    write_files(tmp_path, {"app.py": b"dirty()\n"})
+    config = configuration()
+
+    def fresh():
+        # Independent pinned ingestion/AST/resolution, never candidate inputs.
+        source = ingest_snapshot(
+            tmp_path, revision, config.ingestion.to_policy(), allowed_root=tmp_path
+        )
+        graph, parsed, _ = producers(source=source, config=config)
+        projected = graph.project_shared()
+        evidence = build_graph_evidence_v1(graph, parsed, producer_config=config)
+        assert graph.project_shared() == projected
+        return evidence
+
+    original, rebuilt = fresh(), fresh()
+    content = original.content
+    fid = revision.file_id_for("app.py")
+    assert content.source_texts[fid].encode("utf-8") == raw
+    assert ast.parse(raw).body[1].test.id == "caf\u00e9"
+    (condition,) = content.conditions
+    assert condition.identity == (fid, 0) and condition.node_ordinal == 4
+    assert condition.ast_expression.text == "cafe\u0301"
+    assert condition.ast_expression.span == ByteSpanV1(fid, 3, 4, 3, 10)
+    assert condition.header.text == "if (\r\n    cafe\u0301\r\n):"
+    assert condition.header.span == ByteSpanV1(fid, 2, 0, 4, 2)
+    (call,) = [r for r in content.records if r.call is not None]
+    assert call.identity == (RelationKind.CALLS, fid, 0)
+    assert call.native_target_text == call.call.source.text == "send()"
+    assert call.call.callee.text == call.call.selector.text == "send"
+    assert call.call.source.span == ByteSpanV1(fid, 5, 4, 5, 10)
+    assert [(g.condition, g.branch.value) for g in call.context.execution_guards] == [
+        ((fid, 0), "if_true")
+    ]
+    encoded = canonical_graph_evidence_v1(original)
+    assert b"cafe\xcc\x81" in encoded
+    assert canonical_graph_evidence_v1(rebuilt) == encoded
+    untrusted = decode_graph_evidence_v1(encoded)
+    assert (
+        validate_replayed_graph_evidence_v1(untrusted, independently_rebuilt=rebuilt)
+        is rebuilt
+    )
+    assert canonical_graph_evidence_v1(original) == encoded

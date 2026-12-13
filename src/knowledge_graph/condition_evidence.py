@@ -102,6 +102,56 @@ def _native_context(context):
             ExecutionConditionV1.from_shared(guard.condition)
 
 
+def _identifier_run(tokens):
+    if not any(token.type == tokenize.ERRORTOKEN for token in tokens):
+        return tokens
+    spelling = "".join(token.string for token in tokens)
+    # CPython's identifier lexer accepts XID characters that tokenize's NAME
+    # regex splits into error tokens. Validate the WHOLE adjacent spelling,
+    # including its start, rather than accepting arbitrary combining characters.
+    # _analyze has already corroborated the complete source with ParserWorker.
+    if not spelling.isidentifier():
+        raise ValueError("Ambiguous or invalid source tokens")
+    first, last = tokens[0], tokens[-1]
+    return (
+        tokenize.TokenInfo(tokenize.NAME, spelling, first.start, last.end, first.line),
+    )
+
+
+def _identifier_tokens(tokens):
+    """Coalesce only contiguous identifier fragments, retaining physical spelling."""
+    pending, spacing = [], []
+    for token in tokens:
+        identifier_fragment = token.type in (tokenize.NAME, tokenize.ERRORTOKEN)
+        # On a regex mismatch tokenize also emits preceding ASCII horizontal
+        # whitespace as ERRORTOKEN. It separates identifiers; it is not part of
+        # their spelling. Accept it only before an adjacent identifier run that
+        # must itself pass the complete identifier validation below.
+        if token.type == tokenize.ERRORTOKEN and token.string in (" ", "\t", "\f"):
+            if pending:
+                yield from _identifier_run(pending)
+                pending = []
+            if spacing and spacing[-1].end != token.start:
+                raise ValueError("Ambiguous or invalid source tokens")
+            spacing.append(token)
+            continue
+        if spacing:
+            if not identifier_fragment or spacing[-1].end != token.start:
+                raise ValueError("Ambiguous or invalid source tokens")
+            spacing = []
+        if pending and (not identifier_fragment or pending[-1].end != token.start):
+            yield from _identifier_run(pending)
+            pending = []
+        if identifier_fragment:
+            pending.append(token)
+        else:
+            yield token
+    if pending:
+        yield from _identifier_run(pending)
+    if spacing:
+        raise ValueError("Ambiguous or invalid source tokens")
+
+
 class _Tokens:
     """Significant tokens plus statement heads, indexed by original byte positions."""
 
@@ -113,7 +163,9 @@ class _Tokens:
         self.else_by_column = {}
         at_start, depth = True, 0
         try:
-            for token in tokenize.generate_tokens(StringIO(normalized).readline):
+            for token in _identifier_tokens(
+                tokenize.generate_tokens(StringIO(normalized).readline)
+            ):
                 if token.type in (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT):
                     at_start = True
                     continue
@@ -126,6 +178,12 @@ class _Tokens:
                 index = len(self.entries)
                 if start in self.by_start or token.type == tokenize.ERRORTOKEN:
                     raise ValueError("Ambiguous or invalid source tokens")
+                if token.type == tokenize.NAME and (
+                    token.start[0] != token.end[0]
+                    or self.lines[token.start[0] - 1][token.start[1] : token.end[1]]
+                    != token.string
+                ):
+                    raise ValueError("Identifier token disagrees with pinned source")
                 self.entries.append((token, depth, start, end))
                 self.by_start[start] = index
                 if (
