@@ -1,0 +1,501 @@
+"""Independent expression/header/transition expectations; fixture code stays inert."""
+
+import copy
+from dataclasses import FrozenInstanceError, replace
+
+import pytest
+
+from src.knowledge_graph.condition_evidence import (
+    build_condition_evidence_v1,
+    build_context_evidence_v1,
+    build_transition_evidence_v1,
+)
+from src.knowledge_graph.conditions import ConditionPolicy, extract_file_conditions
+from src.knowledge_graph.consumer_contract import (
+    ByteSpanV1,
+    GuardEvidenceV1,
+    SourceFragmentV1,
+    TransitionEvidenceV1,
+    validate_condition_identity_v1,
+)
+from src.parsing.python_ast import ObservationResult, parse_snapshot
+from src.schemas.code import BranchKind
+from tests.integration.test_dependency_pipeline import commit_fixture, git, write_files
+from tests.integration.test_graph_pipeline import graph_pipeline
+from tests.parsing.test_dependency_resolution import snapshot
+
+POLICY = ConditionPolicy()
+GROUPED = "def send(): pass\r\nif (\r\n    café\r\n):\r\n    send()\r\n"
+
+
+def prepared(text):
+    source = snapshot([("Café.py", text)])
+    (result,) = parse_snapshot(source).files
+    native = extract_file_conditions(result, source, policy=POLICY)
+    return result, source, native
+
+
+def syntax(data):
+    return build_condition_evidence_v1(*data, policy=POLICY)
+
+
+def transitions(data):
+    return build_transition_evidence_v1(*data, policy=POLICY)
+
+
+def call_contexts(data):
+    return {
+        site.call_ordinal: build_context_evidence_v1(*data, site, policy=POLICY)
+        for site in data[2].sites
+        if site.node_kind == "Call"
+    }
+
+
+def pairs(guards):
+    return [(g.condition[1], g.branch.value) for g in guards]
+
+
+@pytest.fixture(scope="module")
+def grouped():
+    return prepared(GROUPED)
+
+
+def test_original_p1_grouped_crlf_unicode_expression_and_header(grouped):
+    (condition,) = syntax(grouped)
+    assert condition.identity == (grouped[2].source_file.file_id, 0)
+    assert condition.node_ordinal == 4
+    assert condition.ast_expression.text == "café"
+    assert condition.ast_expression.span == ByteSpanV1(
+        condition.identity[0], 3, 4, 3, 9
+    )
+    assert condition.ast_expression.span.to_location().start_line == 3
+    assert condition.header_keyword == "if"
+    assert condition.header.text == "if (\r\n    café\r\n):"
+    assert condition.header.span == ByteSpanV1(condition.identity[0], 2, 0, 4, 2)
+    assert (
+        condition.header.span.to_location().start_line,
+        condition.header.span.to_location().end_line,
+    ) == (2, 4)
+    assert transitions(grouped) == ()
+    context = call_contexts(grouped)[0]
+    assert pairs(context.execution_guards) == [(0, "if_true")]
+    assert context.execution_guards[0].transition is None
+    assert context.verification_limitations == ()
+    assert grouped[2].conditions[0].if_true.expression == "café"
+    assert grouped[2].conditions[0].if_true.location.start_line == 3
+
+
+@pytest.mark.parametrize(
+    "text,header,expression",
+    [
+        ("if a: hit()\n", "if a:", "a"),
+        ("if café: hit()\n", "if café:", "café"),
+        ("if {'a': 1}: hit()\r\n", "if {'a': 1}:", "{'a': 1}"),
+        ("if values[1:3]: hit()\n", "if values[1:3]:", "values[1:3]"),
+        ("if lambda: True: hit()\n", "if lambda: True:", "lambda: True"),
+        (
+            "if (lambda: {'x': 1})(): hit()\n",
+            "if (lambda: {'x': 1})():",
+            "(lambda: {'x': 1})()",
+        ),
+        (
+            "if (a  # else: misleading\n    and b\n): hit()\n",
+            "if (a  # else: misleading\n    and b\n):",
+            "a  # else: misleading\n    and b",
+        ),
+        (
+            "if a \\\r\n    and b:\r\n hit()\r\n",
+            "if a \\\r\n    and b:",
+            "a \\\r\n    and b",
+        ),
+        ("if (\r\n    café\n):\r hit()\n", "if (\r\n    café\n):", "café"),
+        ("if a:\r hit()\relse:\r miss()\r", "if a:", "a"),
+    ],
+)
+def test_exact_headers_colons_comments_and_terminators(text, header, expression):
+    data = prepared(text)
+    (value,) = syntax(data)
+    assert value.header.text == header
+    assert value.ast_expression.text == expression
+    assert value.header.span.start_byte_column == 0
+    if (
+        expression == "café"
+        and value.header.span.start_line == value.header.span.end_line
+    ):
+        assert value.header.span.end_byte_column == 9
+        assert value.ast_expression.span.start_byte_column == 3
+        assert value.ast_expression.span.end_byte_column == 8
+
+
+CHAIN = (
+    "if a: first()\n"
+    "elif (\r\n    café  # else: not a clause\n): second()\r\n"
+    "elif b: third()\n"
+    "else:\r\n"
+    "    if c: fourth()\n"
+    "    else: fifth()\r\n"
+)
+
+
+@pytest.fixture(scope="module")
+def chain():
+    return prepared(CHAIN)
+
+
+def test_multiple_elif_else_and_nested_if_clause_ownership(chain):
+    values = syntax(chain)
+    assert [v.identity[1] for v in values] == [0, 1, 2, 3]
+    assert [v.header_keyword for v in values] == ["if", "elif", "elif", "if"]
+    assert [v.header.text for v in values] == [
+        "if a:",
+        "elif (\r\n    café  # else: not a clause\n):",
+        "elif b:",
+        "if c:",
+    ]
+    edges = transitions(chain)
+    assert [
+        (
+            t.from_condition[1],
+            t.keyword,
+            t.next_condition[1] if t.next_condition else None,
+        )
+        for t in edges
+    ] == [
+        (0, "elif", 1),
+        (1, "elif", 2),
+        (2, "else", None),
+        (3, "else", None),
+    ]
+    assert [t.header.text for t in edges] == [
+        values[1].header.text,
+        "elif b:",
+        "else:",
+        "else:",
+    ]
+    assert [t.header.span.start_line for t in edges] == [2, 5, 6, 8]
+    contexts = call_contexts(chain)
+    assert [pairs(c.execution_guards) for c in contexts.values()] == [
+        [(0, "if_true")],
+        [(0, "if_false"), (1, "if_true")],
+        [(0, "if_false"), (1, "if_false"), (2, "if_true")],
+        [(0, "if_false"), (1, "if_false"), (2, "if_false"), (3, "if_true")],
+        [(0, "if_false"), (1, "if_false"), (2, "if_false"), (3, "if_false")],
+    ]
+    assert [g.transition.keyword for g in contexts[4].execution_guards] == [
+        "elif",
+        "elif",
+        "else",
+        "else",
+    ]
+
+
+def test_else_nested_if_is_not_elif_and_unrelated_transitions_do_not_leak():
+    data = prepared("if a:\n if b: one()\n else: two()\nelse:\n if c: three()\n")
+    values = syntax(data)
+    assert [v.header_keyword for v in values] == ["if", "if", "if"]
+    edges = transitions(data)
+    assert [(e.from_condition[1], e.keyword, e.next_condition) for e in edges] == [
+        (0, "else", None),
+        (1, "else", None),
+    ]
+    assert [e.header.span.start_line for e in edges] == [4, 3]
+    contexts = call_contexts(data)
+    assert pairs(contexts[2].execution_guards) == [(0, "if_false"), (2, "if_true")]
+    assert contexts[2].execution_guards[0].transition.header.span.start_line == 4
+
+
+def test_native_simple_ordinals_and_tab_indentation():
+    data = prepared("if a: f()\nelse: g()\n")
+    (value,) = syntax(data)
+    assert (value.identity[1], value.node_ordinal) == (0, 1)
+    assert [c.node_ordinal for c in call_contexts(data).values()] == [5, 9]
+    tabbed = syntax(prepared("if a:\n\tif café: f()\n"))[1]
+    assert tabbed.header.span.start_byte_column == 1
+    assert tabbed.header.span.end_byte_column == 10
+    assert tabbed.header.text == "if café:"
+
+
+def test_elif_reference_uses_native_ordinal_after_nested_body_conditions():
+    data = prepared("if a:\n if inner: first()\nelif b:\n second()\n")
+    (transition,) = transitions(data)
+    assert (transition.from_condition[1], transition.next_condition[1]) == (0, 2)
+    assert pairs(call_contexts(data)[1].execution_guards) == [
+        (0, "if_false"),
+        (2, "if_true"),
+    ]
+
+
+def test_generator_expression_retains_unknown_execution_context():
+    (context,) = call_contexts(prepared("value = (hidden() for x in data)\n")).values()
+    assert context.execution_guards is None
+    assert context.execution_context == "unsupported_anonymous_scope"
+    assert context.verification_limitations == ("anonymous_scope",)
+
+
+CONTEXTS = (
+    "def target(): pass\n"
+    "if outer:\n"
+    "    def run(arg=target()):\n"
+    "        if local:\n"
+    "            body()\n"
+    "    class C:\n"
+    "        class_body()\n"
+    "        def method(self):\n"
+    "            method_body()\n"
+    "if check():\n"
+    "    guarded()\n"
+    "value = lambda: hidden()\n"
+    "values = [comp() for x in data]\n"
+    "assert asserted()\n"
+    "0 < compared() < 2\n"
+    "if 0 < value < 2:\n"
+    "    comparison_guarded()\n"
+    "with manager():\n"
+    "    with_body()\n"
+    "async def task():\n"
+    "    async with async_manager():\n"
+    "        async_body()\n"
+    "with outer_manager():\n"
+    "    def deferred():\n"
+    "        deferred_body()\n"
+)
+
+
+@pytest.fixture(scope="module")
+def context_data():
+    data = prepared(CONTEXTS)
+    values = call_contexts(data)
+    by_line = {c.source_span.start_line: c for c in values.values()}
+    return data, by_line
+
+
+def test_definition_time_function_body_and_lexical_guard_separation(context_data):
+    _, values = context_data
+    header, body, method = values[3], values[5], values[9]
+    assert header.lexical_owner_id is not None and header.body_owner_id is None
+    assert header.definition_field == "args" and header.execution_context == "module"
+    assert pairs(header.execution_guards) == [(0, "if_true")]
+    assert pairs(body.lexical_guards) == [(0, "if_true"), (1, "if_true")]
+    assert pairs(body.execution_guards) == [(1, "if_true")]
+    assert (
+        body.execution_context == "function_body"
+        and body.body_owner_id == header.lexical_owner_id
+    )
+    assert pairs(method.lexical_guards) == [(0, "if_true")]
+    assert method.execution_guards == () and method.verification_limitations == ()
+    deferred = values[25]
+    assert deferred.execution_guards == ()
+    assert deferred.producer_limitations == ("implicit_protocol",)
+    assert deferred.verification_limitations == ()
+
+
+def test_initial_context_matrix_preserves_unknown_and_empty(context_data):
+    _, values = context_data
+    assert values[7].execution_context == "class_body"
+    assert values[7].verification_limitations == ("class_body",)
+    assert values[10].verification_limitations == ("condition_test",)
+    assert values[10].execution_guards == ()
+    assert values[11].verification_limitations == ()
+    for line in (12, 13):
+        assert values[line].execution_guards is None
+        assert values[line].execution_context == "unsupported_anonymous_scope"
+        assert values[line].verification_limitations == ("anonymous_scope",)
+    assert values[14].execution_guards == () and values[
+        14
+    ].verification_limitations == ("assert_expression",)
+    assert values[15].verification_limitations == ("chained_comparison",)
+    assert values[17].verification_limitations == ()
+    for line in (18, 19, 21, 22, 23):
+        assert values[line].execution_guards == ()
+        assert values[line].verification_limitations == ("implicit_protocol",)
+        assert values[line].execution_context != "unsupported_anonymous_scope"
+
+
+@pytest.mark.parametrize(
+    "text,code",
+    [
+        ("while ready:\n f()\n", "loop"),
+        ("try:\n f()\nexcept Exception:\n pass\n", "exception"),
+        ("match value:\n case 1: f()\n", "match"),
+        ("a and f()\n", "short_circuit"),
+        ("f() if a else g()\n", "conditional_expression"),
+    ],
+)
+def test_other_unsupported_execution_contexts(text, code):
+    values = call_contexts(prepared(text))
+    assert all(code in c.verification_limitations for c in values.values())
+    assert all(c.execution_guards == () for c in values.values())
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "ordinal",
+        "node_ordinal",
+        "missing",
+        "byte_column",
+        "cross_revision",
+        "wrong_file",
+        "guard_reference",
+        "polarity",
+        "ownership",
+        "clause_coords",
+    ],
+)
+def test_inconsistent_handoffs_rejected(grouped, fault):
+    result, source, native = grouped
+    context = next(c for c in native.sites if c.node_kind == "Call")
+    if fault == "ordinal":
+        native = replace(
+            native, conditions=(replace(native.conditions[0], ordinal=True),)
+        )
+    elif fault == "node_ordinal":
+        native = replace(
+            native, conditions=(replace(native.conditions[0], node_ordinal=5),)
+        )
+    elif fault == "missing":
+        native = replace(native, conditions=())
+    elif fault == "byte_column":
+        result = copy.deepcopy(result)
+        result.parsed.outcome.body[1].test.col_offset = 8
+    elif fault == "cross_revision":
+        source = replace(
+            source, revision=source.revision.model_copy(update={"commit": "b" * 40})
+        )
+    elif fault == "wrong_file":
+        other = native.source_file.model_copy(
+            update={
+                "path": "other.py",
+                "file_id": source.revision.file_id_for("other.py"),
+            }
+        )
+        native = replace(native, source_file=other)
+    elif fault in ("guard_reference", "polarity"):
+        guard = context.lexical_guards[0]
+        guard = (
+            replace(guard, condition_ordinal=99)
+            if fault == "guard_reference"
+            else replace(guard, condition=native.conditions[0].if_false)
+        )
+        context = replace(context, lexical_guards=(guard,), execution_guards=(guard,))
+        native = replace(
+            native,
+            sites=tuple(
+                context if c.node_ordinal == context.node_ordinal else c
+                for c in native.sites
+            ),
+        )
+    elif fault == "ownership":
+        context = replace(
+            context,
+            body_owner=next(
+                c.lexical_owner for c in native.sites if c.lexical_owner is not None
+            ),
+        )
+        native = replace(
+            native,
+            sites=tuple(
+                context if c.node_ordinal == context.node_ordinal else c
+                for c in native.sites
+            ),
+        )
+    else:
+        result = copy.deepcopy(result)
+        result.parsed.outcome.body[1].col_offset = 1
+        native = extract_file_conditions(result, source, policy=POLICY)
+    with pytest.raises((TypeError, ValueError)):
+        build_condition_evidence_v1(result, source, native, policy=POLICY)
+
+
+def test_else_nested_if_contradictory_clause_coordinates_rejected():
+    result, source, _ = prepared("if a: f()\nelse:\n if b: g()\n")
+    result.parsed.outcome.body[0].orelse[0].col_offset = 0
+    native = extract_file_conditions(result, source, policy=POLICY)
+    with pytest.raises(ValueError, match="coordinates"):
+        build_transition_evidence_v1(result, source, native, policy=POLICY)
+
+
+def test_context_must_be_present_and_policy_explicit(grouped):
+    result, source, native = grouped
+    context = next(c for c in native.sites if c.node_kind == "Call")
+    with pytest.raises(ValueError, match="absent"):
+        build_context_evidence_v1(
+            result, source, native, replace(context, node_ordinal=0), policy=POLICY
+        )
+    with pytest.raises(TypeError):
+        build_condition_evidence_v1(result, source, native)
+
+
+def test_records_detached_and_invalid_shapes_rejected(grouped):
+    (condition,) = syntax(grouped)
+    original_header = condition.header
+    copied = replace(condition)
+    assert copied.header == original_header and copied.header is not original_header
+    with pytest.raises(FrozenInstanceError):
+        copied.header.text = "changed"
+    for identity in (
+        (condition.identity[0], True),
+        (condition.identity[0], -1),
+        ("bad", 0),
+    ):
+        with pytest.raises((TypeError, ValueError)):
+            validate_condition_identity_v1(identity)
+    with pytest.raises(ValueError):
+        replace(condition, header_keyword="else")
+    else_header = SourceFragmentV1(
+        ByteSpanV1(condition.identity[0], 6, 0, 6, 5), "else:"
+    )
+    transition = TransitionEvidenceV1(condition.identity, "else", None, else_header)
+    with pytest.raises(ValueError):
+        GuardEvidenceV1(condition.identity, BranchKind.IF_TRUE, transition)
+    with pytest.raises((TypeError, ValueError)):
+        TransitionEvidenceV1(condition.identity, "elif", None, condition.header)
+    context = call_contexts(grouped)[0]
+    with pytest.raises(ValueError):
+        replace(context, execution_context="unsupported_anonymous_scope")
+    with pytest.raises(ValueError):
+        replace(context, verification_limitations=("invented",))
+    with pytest.raises(ValueError):
+        replace(context, lexical_guards=())
+
+
+def test_empty_file_has_no_fabricated_conditions_or_transitions():
+    data = prepared("")
+    assert syntax(data) == transitions(data) == ()
+
+
+def test_historical_git_p1_condition_evidence_preserves_native_projection(tmp_path):
+    text = GROUPED + "else:\r\n    send()\r\n"
+    revision = commit_fixture(tmp_path, {"App.py": text})
+    write_files(tmp_path, {"App.py": "if changed:\n wrong()\n"})
+    git(tmp_path, "add", "App.py")
+    git(tmp_path, "commit", "-m", "newer conditions")
+    write_files(tmp_path, {"App.py": "dirty_only()\n"})
+    graph, p = graph_pipeline(tmp_path, revision)
+    before = graph.project_shared()
+    result = next(r for r in p["parsed"].files if isinstance(r, ObservationResult))
+    (native,) = graph.inventory.node_inventory.associations.conditions
+    data = result, p["source"], native
+    (condition,) = syntax(data)
+    (transition,) = transitions(data)
+    contexts = call_contexts(data)
+    fid = revision.file_id_for("App.py")
+    assert condition.identity == (fid, 0)
+    assert (
+        condition.ast_expression.text == "café"
+        and condition.ast_expression.span.start_line == 3
+    )
+    assert condition.header.text == "if (\r\n    café\r\n):"
+    assert transition.keyword == "else" and transition.header.span.start_line == 6
+    assert [pairs(c.execution_guards) for c in contexts.values()] == [
+        [(0, "if_true")],
+        [(0, "if_false")],
+    ]
+    assert contexts[1].execution_guards[0].transition == transition
+    assert graph.source_texts[fid] == text
+    assert graph.project_shared() == before
+    assert all(
+        e.conditions[0].expression == "café"
+        for e in before.relationships
+        if e.kind.value == "calls"
+    )
