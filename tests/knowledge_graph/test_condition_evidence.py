@@ -2,8 +2,12 @@
 
 import ast
 import copy
+import json
 import tokenize
+import unicodedata
+from collections import Counter
 from dataclasses import FrozenInstanceError, replace
+from io import StringIO
 
 import pytest
 
@@ -628,3 +632,264 @@ def test_tokenizer_fallback_whitespace_only_separates_valid_identifiers(spacing)
     assert condition.ast_expression.text == "\u2118"
     with pytest.raises(ValueError, match="invalid source tokens"):
         _Tokens(f"if{spacing}$: hit()\n")
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\n", "\r"])
+def test_mark_digit_mark_exact_expression_and_header(newline):
+    data = prepared(
+        newline.join(
+            [
+                "def send(): pass",
+                "if (",
+                "    cafe\u03010\u0301",
+                "):",
+                "    send()",
+                "",
+            ]
+        )
+    )
+    (condition,) = syntax(data)
+    fid = condition.identity[0]
+    assert condition.ast_expression.text == "cafe\u03010\u0301"
+    assert condition.ast_expression.span == ByteSpanV1(fid, 3, 4, 3, 13)
+    assert condition.header.text == f"if ({newline}    cafe\u03010\u0301{newline}):"
+    assert condition.header.span == ByteSpanV1(fid, 2, 0, 4, 2)
+    assert data[0].parsed.outcome.body[1].test.id == "caf\u00e90\u0301"
+    assert pairs(call_contexts(data)[0].execution_guards) == [(0, "if_true")]
+
+
+@pytest.mark.parametrize(
+    "expression,parts",
+    [
+        ("a\u03010.real", ["a\u03010", ".", "real"]),
+        ("a\u03010.e0", ["a\u03010", ".", "e0"]),
+        ("a\u03011e+2", ["a\u03011e", "+", "2"]),
+        ("a\u03011e-2", ["a\u03011e", "-", "2"]),
+        ("a\u03010j.real", ["a\u03010j", ".", "real"]),
+        ("a\u0301\u0660\u0301", ["a\u0301\u0660\u0301"]),
+    ],
+)
+def test_physical_identifier_boundary_preserves_swallowed_numeric_suffix(
+    expression, parts
+):
+    text = f"if {expression}: hit()\n"
+    (condition,) = syntax(prepared(text))
+    assert condition.ast_expression.text == expression
+    assert condition.header.text == f"if {expression}:"
+    assert [t.string for t, *_ in _Tokens(text).entries] == [
+        "if",
+        *parts,
+        ":",
+        "hit",
+        "(",
+        ")",
+    ]
+
+
+def test_fragmented_names_across_owners_attributes_and_ordered_transitions():
+    data = prepared(
+        "class Cla\u03010\u0301ss: pass\n"
+        "def se\u03010\u0301nd(): pass\n"
+        "if a\u03010\u0301 and z\u030112\u0301:\n"
+        " if obj.at\u03010\u0301tr: se\u03010\u0301nd()\n"
+        " elif b\u0301\u0660\u0301: se\u03010\u0301nd()\n"
+        " else: se\u03010\u0301nd()\n"
+        "else: se\u03010\u0301nd()\n"
+    )
+    assert [c.ast_expression.text for c in syntax(data)] == [
+        "a\u03010\u0301 and z\u030112\u0301",
+        "obj.at\u03010\u0301tr",
+        "b\u0301\u0660\u0301",
+    ]
+    assert [
+        (t.from_condition[1], t.keyword, t.next_condition and t.next_condition[1])
+        for t in transitions(data)
+    ] == [(0, "else", None), (1, "elif", 2), (2, "else", None)]
+    assert [pairs(c.execution_guards) for c in call_contexts(data).values()] == [
+        [(0, "if_true"), (1, "if_true")],
+        [(0, "if_true"), (1, "if_false"), (2, "if_true")],
+        [(0, "if_true"), (1, "if_false"), (2, "if_false")],
+        [(0, "if_false")],
+    ]
+
+
+def test_compatibility_fragmented_call_source_is_separate_from_semantic_selector():
+    from src.knowledge_graph.consumer_contract import build_graph_evidence_v1
+    from tests.knowledge_graph.test_graph_evidence_builder import producers
+
+    graph, parsed, config = producers(
+        [
+            (
+                "app.py",
+                "def \u212a\u03010\u0301(): pass\nif a\u03010\u0301:\n \u212a\u03010\u0301()\n",
+            )
+        ]
+    )
+    evidence = build_graph_evidence_v1(graph, parsed, producer_config=config)
+    (call,) = [r.call for r in evidence.content.records if r.call]
+    assert call.source.text == "\u212a\u03010\u0301()"
+    assert call.callee.text == "\u212a\u03010\u0301"
+    assert call.selector.text == "\u1e300\u0301"
+    assert call.selector.target_parts == ("\u1e300\u0301",)
+
+
+def test_deterministic_unicode_identifier_differential(tmp_path):
+    """Bounded fixed corpus; ast.parse is the syntax oracle, never execution."""
+    candidates = set()
+    for start in ("a", "_", "\u00e9", "\u2118", "\u1885", "\u212a"):
+        for mark in ("\u0301", "\u0327"):
+            for digits in ("0", "12", "\u0660", "\uff10"):
+                candidates.update(
+                    (
+                        start + mark,
+                        start + mark + digits,
+                        start + mark + digits + mark,
+                        start + mark + digits + "34" + mark,
+                        start + mark + "b" + mark,
+                        start + mark * 2 + digits + mark * 2,
+                    )
+                )
+    candidates.update(
+        (
+            "a",
+            "_",
+            "caf\u00e9",
+            "cafe\u03010\u0301",
+            "match",
+            "case",
+            "type",
+            "a\u00b7b",
+            "a\u203fb",
+            "a\u03010\u0301b\u03011\u0301",
+            "caf\u00e9a\u03010\u0301",
+            "\u0301a",
+            "\u00b7a",
+            "0a",
+            "0\u0301",
+            "a\u200cb",
+            "a\u0378b",
+            "$a",
+            "a \u0301",
+        )
+    )
+    accepted = rejected = successes = false_acceptances = context_successes = 0
+    patterns = Counter()
+    for index, candidate in enumerate(sorted(candidates)):
+        newline = ("\n", "\r\n", "\r")[index % 3]
+        text = newline.join(["if (", "    " + candidate, "):", " pass", ""])
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            rejected += 1
+            assert not candidate.isidentifier()
+            try:
+                tokens = _Tokens(text)
+            except ValueError:
+                continue
+            # Token indexing is not a general syntax parser. Even if separate
+            # tokens survive, it must never turn invalid spelling into one NAME.
+            false_acceptances += any(
+                t.type == tokenize.NAME and t.string == candidate
+                for t, *_ in tokens.entries
+            )
+            continue
+        accepted += 1
+        assert candidate.isidentifier() and isinstance(tree.body[0].test, ast.Name)
+        assert tree.body[0].test.id == unicodedata.normalize("NFKC", candidate)
+        tokens = _Tokens(text)
+        actual = [
+            (t, start, end) for t, _, start, end in tokens.entries if t.start == (2, 4)
+        ]
+        assert len(actual) == 1
+        token, start, end = actual[0]
+        assert token.type == tokenize.NAME and token.string == candidate
+        assert token.end == (2, 4 + len(candidate))
+        assert start == (2, 4) and end == (2, 4 + len(candidate.encode("utf-8")))
+        assert (tree.body[0].test.col_offset, tree.body[0].test.end_col_offset) == (
+            start[1],
+            end[1],
+        )
+        assert tokens.if_header(tree.body[0]) == ("if", (1, 0), (3, 2))
+        original = tokenize.generate_tokens(
+            StringIO(text.replace("\r\n", "\n").replace("\r", "\n")).readline
+        )
+        pattern = tuple(
+            tokenize.tok_name[t.type]
+            for t in original
+            if t.start[0] == 2 and t.type not in (tokenize.NL, tokenize.COMMENT)
+        )
+        patterns[pattern] += 1
+        successes += 1
+        for suffix in (".real", ".e0", "+2", "-2", "()"):
+            expression = candidate + suffix
+            oracle = ast.parse(expression, mode="eval")
+            indexed = _Tokens(f"if {expression}: pass\n")
+            parts = [t.string for t, *_ in indexed.entries][1:-2]
+            reconstructed = ast.parse(" ".join(parts), mode="eval")
+            assert ast.dump(reconstructed) == ast.dump(oracle)
+            context_successes += 1
+    assert 200 < accepted < 400 and rejected == 8
+    assert successes == accepted and false_acceptances == 0
+    assert ("NAME", "ERRORTOKEN", "NUMBER", "ERRORTOKEN") in patterns
+    assert ("NAME", "ERRORTOKEN", "OP", "ERRORTOKEN") in patterns
+    report = {
+        "candidate_count": len(candidates),
+        "parser_accepted": accepted,
+        "parser_rejected": rejected,
+        "reconstruction_successes": successes,
+        "context_candidate_count": accepted * 5,
+        "context_parser_accepted": context_successes,
+        "context_parser_rejected": 0,
+        "context_reconstruction_successes": context_successes,
+        "false_rejections": accepted - successes,
+        "false_acceptances": false_acceptances,
+        "patterns": {" + ".join(k): v for k, v in sorted(patterns.items())},
+        "sampling": "fixed Cartesian representatives; no random sampling",
+        "intentionally_unsupported": [],
+    }
+    (tmp_path / "unicode-differential-report.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
+
+
+def test_numeric_punctuation_keyword_and_opaque_token_negative_controls():
+    for expression in (
+        "0",
+        "1.25",
+        "1e+2",
+        "2j",
+        ".5",
+        "a+b",
+        "a*b",
+        "obj.name",
+        "f(a)",
+        "match",
+        "case",
+    ):
+        text = f"if {expression}: pass\n"
+        ast.parse(text)
+        raw = [
+            t
+            for t in tokenize.generate_tokens(StringIO(text).readline)
+            if t.type not in (tokenize.NEWLINE, tokenize.ENDMARKER)
+        ]
+        actual = [t for t, *_ in _Tokens(text).entries]
+        assert [(t.type, t.string, t.start, t.end) for t in actual] == [
+            (t.type, t.string, t.start, t.end) for t in raw
+        ]
+    for text in ("if if: pass\n", "if a b: pass\n", "if a \u03010\u0301: pass\n"):
+        with pytest.raises(SyntaxError):
+            ast.parse(text)
+    text = 'if "a\\u03010": pass # cafe\u03010\u0301\n'
+    ast.parse(text)
+    assert [
+        t.string for t, *_ in _Tokens(text).entries if t.type == tokenize.STRING
+    ] == ['"a\\u03010"']
+
+
+def test_fragmented_identifier_retained_ast_contradiction_rejected():
+    result, source, native = prepared("if cafe\u03010\u0301: hit()\n")
+    altered = copy.deepcopy(result)
+    altered.parsed.outcome.body[0].test.id = "other"
+    with pytest.raises(ValueError, match="Retained AST structure"):
+        syntax((altered, source, native))

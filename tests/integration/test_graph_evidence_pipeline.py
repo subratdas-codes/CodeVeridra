@@ -433,7 +433,28 @@ def test_historical_source_length_rejects_masked_limit_without_changing_artifact
     )
 
 
-def test_decomposed_unicode_historical_artifact_decode_and_independent_replay(tmp_path):
+@pytest.mark.parametrize(
+    "identifier,normalized,end_column,header,encoded_spelling",
+    [
+        (
+            "cafe\u0301",
+            "caf\u00e9",
+            10,
+            "if (\r\n    cafe\u0301\r\n):",
+            b"cafe\xcc\x81",
+        ),
+        (
+            "cafe\u03010\u0301",
+            "caf\u00e90\u0301",
+            13,
+            "if (\r\n    cafe\u03010\u0301\r\n):",
+            b"cafe\xcc\x810\xcc\x81",
+        ),
+    ],
+)
+def test_decomposed_unicode_historical_artifact_decode_and_independent_replay(
+    tmp_path, identifier, normalized, end_column, header, encoded_spelling
+):
     import ast
 
     from src.knowledge_graph.consumer_contract import (
@@ -442,9 +463,9 @@ def test_decomposed_unicode_historical_artifact_decode_and_independent_replay(tm
         validate_replayed_graph_evidence_v1,
     )
 
-    raw = ("def send(): pass\r\nif (\r\n    cafe\u0301\r\n):\r\n    send()\r\n").encode(
-        "utf-8"
-    )
+    raw = (
+        f"def send(): pass\r\nif (\r\n    {identifier}\r\n):\r\n    send()\r\n"
+    ).encode()
     revision = commit_fixture(tmp_path, {"app.py": raw})
     write_files(tmp_path, {"app.py": b"newer()\n"})
     git(tmp_path, "add", "app.py")
@@ -467,12 +488,12 @@ def test_decomposed_unicode_historical_artifact_decode_and_independent_replay(tm
     content = original.content
     fid = revision.file_id_for("app.py")
     assert content.source_texts[fid].encode("utf-8") == raw
-    assert ast.parse(raw).body[1].test.id == "caf\u00e9"
+    assert ast.parse(raw).body[1].test.id == normalized
     (condition,) = content.conditions
     assert condition.identity == (fid, 0) and condition.node_ordinal == 4
-    assert condition.ast_expression.text == "cafe\u0301"
-    assert condition.ast_expression.span == ByteSpanV1(fid, 3, 4, 3, 10)
-    assert condition.header.text == "if (\r\n    cafe\u0301\r\n):"
+    assert condition.ast_expression.text == identifier
+    assert condition.ast_expression.span == ByteSpanV1(fid, 3, 4, 3, end_column)
+    assert condition.header.text == header
     assert condition.header.span == ByteSpanV1(fid, 2, 0, 4, 2)
     (call,) = [r for r in content.records if r.call is not None]
     assert call.identity == (RelationKind.CALLS, fid, 0)
@@ -483,7 +504,7 @@ def test_decomposed_unicode_historical_artifact_decode_and_independent_replay(tm
         ((fid, 0), "if_true")
     ]
     encoded = canonical_graph_evidence_v1(original)
-    assert b"cafe\xcc\x81" in encoded
+    assert encoded_spelling in encoded
     assert canonical_graph_evidence_v1(rebuilt) == encoded
     untrusted = decode_graph_evidence_v1(encoded)
     assert (
